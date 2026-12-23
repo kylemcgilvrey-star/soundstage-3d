@@ -1,0 +1,14 @@
+name: Sound helper probe
+on:
+  push: { branches: [game-surround] }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: g++ -O2 -std=c++17 -static -s -o surround.exe surround/surround.cpp -lole32 -loleaut32 -lksuser -lwinmm -lshell32 -luuid 2>&1 | grep -E "error|undefined" ; ls -la surround.exe
+      - shell: pwsh
+        run: ./test/windows-device.ps1; (Get-FileHash $env:TEMP\cable.zip).Hash; Get-ChildItem $env:TEMP\cable | Format-Table Name, Length; Get-Content $env:TEMP\cable\readme.txt -TotalCount 60; node test/surround.mjs ./surround.exe
