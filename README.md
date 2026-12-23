@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.9.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.9.1.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -42,7 +42,7 @@ Walls send sound back depending on the angle it arrives at, and scatter part of 
 
 ## Without the room, and keeping the tone true
 
-With "Room simulation" on, the room is left exactly as it comes out, unless "Keep the original tone" is on. Off (`bare` in `engine.js`) there is no echo, no furniture and no speaker character. Game channels then come from the exact angles games mix for, whatever the layout; songs keep the places you gave them. "Space around you" adds seven faint reflections within 25 ms, which put the sound outside your head. `tone.js` compares the processed sound with the original in half-octave steps and takes out the broad difference (all of it without a room, 65% with the option on). `test/app-tone.mjs` prints the deviation and `test/app-raw.mjs` checks the rest.
+With "Room simulation" on, the room is left exactly as it comes out, unless "Keep the original tone" is on. Off (`bare` in `engine.js`) there is no echo, no furniture and no speaker character. Every speaker still plays from where it stands, and "Put speakers where games expect them" (`gameSpots`) moves them to the exact angles games mix for. "Space around you" adds seven faint reflections within 25 ms, which put the sound outside your head. `tone.js` compares the processed sound with the original in half-octave steps and takes out the broad difference (all of it without a room, 65% with the option on). `test/app-tone.mjs` prints the deviation and `test/app-raw.mjs` checks the rest.
 
 ## The picture and the explanations
 

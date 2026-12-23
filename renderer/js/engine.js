@@ -45,13 +45,16 @@ const plain = state => {
   const { speakers } = state, low = state.channels ? 3 : 1, bassy = speakers.some(s => s.type !== 'sub' && !s.mute && partsOf(s)[low] > .3);
   return { ...state, plain: true, speakers: bassy ? speakers.map(s => s.type === 'sub' && !s.solo ? { ...s, mute: true } : s) : speakers };
 };
-// A game decides itself where everything is, and mixes for speakers at set angles. So without a room its channels go exactly there, all equally
-// far away and turned with your seat, wherever the speakers stand in the picture. Songs keep the places you gave them.
-const inGame = (speakers, me) => speakers.map(s => {
+// Games mix for speakers at set angles, all equally far away. This gives the spot for each channel's speaker, turned with your seat, as far
+// out as the room allows. Used by a button: speakers always play from where they stand in the picture, with or without a room.
+export function gameSpots(speakers, me, room) {
+  let far = 2.2, out; const fits = s => Math.abs(s.x) <= room.w / 2 - .2 && Math.abs(s.z) <= room.d / 2 - .2; do { out = spots(speakers, me, far); far -= .05; } while (far > .6 && !out.every((s, i) => s === speakers[i] || fits(s))); return out;
+}
+const spots = (speakers, me, far) => speakers.map(s => {
   const m = partsOf(s), i = m.indexOf(Math.max(...m)), az = RECEIVER[8][i]?.[1]; if (s.type === 'sub' || az === null || m.some((v, k) => k !== i && v > .2 * m[i])) return s;
-  const a = az * Math.PI / 180, y = me.yaw * Math.PI / 180, front = REF * Math.cos(a), left = REF * Math.sin(a); return { ...s, x: me.x - front * Math.sin(y) - left * Math.cos(y), y: me.y, z: me.z - front * Math.cos(y) + left * Math.sin(y), motion: { kind: 'still' } };
+  const a = az * Math.PI / 180, y = me.yaw * Math.PI / 180, front = far * Math.cos(a), left = far * Math.sin(a); return { ...s, x: me.x - front * Math.sin(y) - left * Math.cos(y), y: me.y, z: me.z - front * Math.cos(y) + left * Math.sin(y), autoAim: true, motion: { ...s.motion, kind: 'still' } };
 });
-export const bare = state => { if (!state.raw) return state; const p = plain(state); return { ...p, speakers: state.channels ? inGame(p.speakers, state.listener) : p.speakers, room: { ...state.room, echo: 0, modes: 0, items: [], raw: true, space: (state.space ?? 40) / 100 } }; };
+export const bare = state => { if (!state.raw) return state; const p = plain(state); return { ...p, room: { ...state.room, echo: 0, modes: 0, items: [], raw: true, space: (state.space ?? 40) / 100 } }; };
 const moving = s => s.motion && s.motion.kind !== 'still';
 
 class Speaker {
@@ -228,7 +231,7 @@ export async function matchTone(song, state, ears) {
 // How much louder or quieter the setup should be than the original song: speakers further away than usual for the room are quieter,
 // 6 dB for each doubling, and turning all of them down makes everything quieter. Without this the levelling below would undo both.
 export function nearness(state) {
-  const { room, listener, speakers } = bare(state), list = speakers.filter(s => s.type !== 'sub'), usual = Math.max(1.3, .35 * Math.min(room.w, room.d)); if (!list.length) return 1; if (state.raw && state.channels) return Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : dB(s.vol) ** 2), 0) / list.length) || 1;
+  const { room, listener, speakers } = bare(state), list = speakers.filter(s => s.type !== 'sub'), usual = Math.max(1.3, .35 * Math.min(room.w, room.d)); if (!list.length) return 1;
   const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : (usual / Math.max(.3, bearing(s, listener).r) * dB(s.vol)) ** 2), 0) / list.length); return Math.min(1.4, Math.max(.18, g));
 }
 // The gain that makes the room exactly as loud as the original song, judged on its loudest few seconds.
