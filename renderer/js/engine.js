@@ -19,6 +19,21 @@ export function poseAt(s, t, me, room) {
   const lim = (v, a, b) => Math.min(b, Math.max(a, v));
   return { x: lim(x, -room.w / 2 + .15, room.w / 2 - .15), y: lim(y, .1, room.h - .1), z: lim(z, -room.d / 2 + .15, room.d / 2 - .15) };
 }
+// --- real speakers: a home receiver with 5.1 or 7.1 channels
+// Where a receiver's speakers stand, in degrees (left is positive), in the order Windows sends the channels.
+export const RECEIVER = {
+  8: [['Front left', 30], ['Front right', -30], ['Centre', 0], ['Subwoofer', null], ['Rear left', 142], ['Rear right', -142], ['Side left', 95], ['Side right', -95]],
+  6: [['Front left', 30], ['Front right', -30], ['Centre', 0], ['Subwoofer', null], ['Surround left', 112], ['Surround right', -112]],
+};
+// How loud each real speaker plays a sound that should come from direction az, el. Between two speakers it is shared.
+export function panTo(az, el, channels, swap = false) {
+  const list = RECEIVER[channels], ring = list.map(([, a], i) => [a, i]).filter(v => v[0] !== null).sort((a, b) => a[0] - b[0]), g = new Array(channels).fill(0); az = ((az + 180) % 360 + 360) % 360 - 180;
+  for (let i = 0; i < ring.length; i++) { const [a, x] = ring[i], [b, y] = ring[(i + 1) % ring.length], gap = (b - a + 360) % 360, d = (az - a + 360) % 360; if (d < gap) { const t = d / gap * Math.PI / 2; g[x] = Math.cos(t); g[y] = Math.sin(t); break; } }
+  const up = Math.max(0, Math.sin(Math.min(90, Math.abs(el)) * Math.PI / 180) - .35) / .65, n = ring.length, out = g.map((v, i) => list[i][1] === null ? 0 : Math.sqrt((1 - up) * v * v + up / n));      // no speakers overhead, so high sounds come from all around
+  if (swap && channels === 8) [out[4], out[5], out[6], out[7]] = [out[6], out[7], out[4], out[5]]; return out;
+}
+const LFE = dB(-10);      // receivers play this channel 10 dB louder than the rest
+
 const moving = s => s.motion && s.motion.kind !== 'still';
 
 class Speaker {
@@ -31,7 +46,7 @@ class Speaker {
     this.eq = BANDS.map(([fr, type]) => new BiquadFilterNode(c, { type, frequency: fr, Q: type === 'peaking' ? .8 : 0 })); this.voice = new BiquadFilterNode(c, { type: 'peaking', frequency: 2500, Q: .9 });
     this.lag = new DelayNode(c, { maxDelayTime: .1, delayTime: 0 }); this.vol = g(0); this.meter = room.live ? new AnalyserNode(c, { fftSize: 512, smoothingTimeConstant: 0 }) : null;
     this.chain = [this.sum, ...this.hp, ...this.lp, this.voice, ...this.eq, this.lag, this.vol]; this.chain.reduce((a, b) => (a.connect(b), b));
-    this.wash = g(1); this.vol.connect(this.wash); this.wash.connect(room.send); if (this.meter) this.vol.connect(this.meter);
+    this.wash = g(1); if (!room.real) { this.vol.connect(this.wash); this.wash.connect(room.send); } if (this.meter) this.vol.connect(this.meter);
   }
   set(s, mix, gain, T) {
     const c = this.room.ctx, to = (p, v) => this.fresh ? p.setTargetAtTime(v, c.currentTime, T) : (p.value = v), nyq = c.sampleRate / 2 - 100;
@@ -52,13 +67,16 @@ class Speaker {
     this.slots.push({ conv, out, full: this.slots.length ? b : now });
     while (this.slots.length > 1 && this.slots[0].end !== undefined && this.slots[0].end < now - .05) this.drop(this.slots.shift());
   }
+  // The same for real speakers: only the shares change.
+  send(gains) { const c = this.room.ctx; this.pan ||= gains.map((_, i) => { const n = new GainNode(c, { gain: 0, channelCount: 1, channelCountMode: 'explicit' }); this.vol.connect(n).connect(this.room.bus, 0, i); return n; }); this.pan.forEach((n, i) => { if (this.panned) n.gain.setTargetAtTime(gains[i], c.currentTime, .03); else n.gain.value = gains[i]; }); this.panned = true; }
   drop(s) { this.vol.disconnect(s.conv); s.conv.disconnect(); s.out.disconnect(); }
-  free() { this.wash.disconnect(); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); this.meter?.disconnect(); }
+  free() { this.wash.disconnect(); this.pan?.forEach(n => n.disconnect()); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); this.meter?.disconnect(); }
 }
 
 export class Room {
-  constructor(ctx, ears, { live = false, limiter = true } = {}) {
-    Object.assign(this, { ctx, ears, live }); const g = (v = 1, o = {}) => new GainNode(ctx, { gain: v, ...o }), f = (type, frequency, Q = 0) => new BiquadFilterNode(ctx, { type, frequency, Q });
+  // real: 6 or 8 plays through that many real speakers. Left out, the room is simulated for headphones.
+  constructor(ctx, ears, { live = false, limiter = true, real = 0 } = {}) {
+    Object.assign(this, { ctx, ears, live, real }); const g = (v = 1, o = {}) => new GainNode(ctx, { gain: v, ...o }), f = (type, frequency, Q = 0) => new BiquadFilterNode(ctx, { type, frequency, Q });
     this.speakers = new Map(); this.input = g(1, { channelCount: 8, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
     const seven = { channelCount: 8, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
     // --- song polish: layer balance, bass, and rebuilt treble
@@ -76,13 +94,22 @@ export class Room {
     const s1 = new ChannelSplitterNode(ctx, { numberOfOutputs: 8 }), m1 = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); this.input.connect(s1);
     [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [3, 1], [4, 0], [5, 1], [6, 0], [7, 1]].forEach(([a, b]) => s1.connect(m1, a, b));
     this.dry = g(0); this.wet = g(1); this.auto = g(1); m1.connect(this.dry);
-    this.sum.connect(this.auto).connect(this.wet);
+    if (!real) this.sum.connect(this.auto).connect(this.wet);
+    if (real) return this.realOut(m1, live, limiter);
     // --- headphones and output
     this.pre = g(); this.corr = Array.from({ length: 10 }, () => f('peaking', 1000, 1)); this.tilt = [f('lowshelf', 110), f('highshelf', 7000)]; this.master = g(HEADROOM); this.volume = g();
     const mix = g(); this.dry.connect(mix); this.wet.connect(mix); const tail = [mix, this.pre, ...this.corr, ...this.tilt, this.master];
     if (limiter) { this.comp = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: .002, release: .12 }); const undo = g(.82), half = g(.5); tail.push(this.comp, undo, half, new WaveShaperNode(ctx, { curve: softClip })); }
     tail.push(this.volume); this.out = tail.reduce((a, b) => (a.connect(b), b));
     if (live) { this.scope = [0, 1].map(() => new AnalyserNode(ctx, { fftSize: 1024 })); const sp = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 }); this.out.connect(sp); this.scope.forEach((a, i) => sp.connect(a, i)); }
+  }
+  // Everything after the speakers, for a receiver. Each channel stays separate all the way to the sound card.
+  realOut(original, live, limiter) {
+    const c = this.ctx, n = this.real, wide = { channelCount: n, channelCountMode: 'explicit', channelInterpretation: 'discrete' }, g = (v = 1) => new GainNode(c, { gain: v, ...wide });
+    this.bus = new ChannelMergerNode(c, { numberOfInputs: n }); this.auto = g(); this.wet = g(); this.dry = g(0); this.master = g(HEADROOM); this.volume = g(); this.pre = this.tilt = null; this.corr = [];
+    this.bus.connect(this.auto).connect(this.wet).connect(this.master); original.connect(this.dry).connect(this.master); let last = this.master;
+    if (limiter) last = last.connect(new AudioWorkletNode(c, 'limiter', { ...wide, outputChannelCount: [n], processorOptions: { channels: n } }));
+    this.out = last.connect(this.volume); if (live) { this.scope = Array.from({ length: n }, () => new AnalyserNode(c, { fftSize: 1024 })); const sp = new ChannelSplitterNode(c, { numberOfOutputs: n }); this.out.connect(sp); this.scope.forEach((a, i) => sp.connect(a, i)); }
   }
   ramp(p, v, T = .02) { if (this.started) p.setTargetAtTime(v, this.ctx.currentTime, T); else p.value = v; }
   // Bring the whole graph in line with the setup. Cheap when little has changed.
@@ -95,6 +122,7 @@ export class Room {
     const solo = speakers.some(s => s.solo), T = .02;
     for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T); }
     this.tick(t);
+    if (this.real) { this.ramp(this.volume.gain, this.live ? (state.volume / 100) ** 2 : 1); this.ramp(this.wet.gain, state.compare ? 0 : 1, .03); this.ramp(this.dry.gain, state.compare ? 1 : 0, .03); this.started = true; return; }
     const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo]);
     if (tk !== this.tailKey) { this.tailKey = tk; this.setTail(tailIR(room)); }
     const hp = phones.fix ? this.headphones?.[phones.model] : null; this.ramp(this.pre.gain, dB(hp ? Math.max(hp.pre, -9) : 0));
@@ -104,10 +132,11 @@ export class Room {
   }
   // Re-place any speaker whose position, aim or surroundings changed. Called ten times a second while things move.
   tick(t) {
-    const { room, listener: me, speakers, phones } = this.state, base = JSON.stringify([room, me, phones.head, phones.ears]);
+    const state = this.state, { room, listener: me, speakers, phones } = state, base = JSON.stringify([room, me, phones.head, phones.ears, state.swapBack]);
     for (const s of speakers) {
       const p = poseAt(s, t, me, room), key = [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3), s.width, s.autoAim ? 'a' : s.yaw + '/' + s.pitch, base].join(), n = this.speakers.get(s.id);
       if (!n || n.key === key) continue;
+      if (this.real) { n.key = key; const b = bearing(p, me), near = (REF / Math.max(.3, b.r)) ** LAW; n.send(s.type === 'sub' ? RECEIVER[this.real].map(([, a]) => a === null ? LFE * near : 0) : panTo(b.az, b.el, this.real, state.swapBack).map(v => v * near)); continue; }
       if (this.live && n.next > this.ctx.currentTime && n.slots.length) { this.pending = true; continue; }
       n.key = key; n.next = this.ctx.currentTime + .09; const far = (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.place(speakerIR(this.ears, room, me, s, p, phones.head / 100));
     }
@@ -123,8 +152,8 @@ export class Room {
 }
 
 // Renders part of the song through a setup, faster than real time.
-export async function render(song, state, ears, headphones, { from = 0, length = song.duration, tail = 0, limiter = false, onProgress, compare = false, cancelled } = {}) {
-  const frames = Math.ceil((length + tail) * RATE), ctx = new OfflineAudioContext(2, frames, RATE), room = new Room(ctx, ears, { limiter }); room.headphones = headphones;
+export async function render(song, state, ears, headphones, { from = 0, length = song.duration, tail = 0, limiter = false, onProgress, compare = false, cancelled, real = 0 } = {}) {
+  const frames = Math.ceil((length + tail) * RATE), ctx = new OfflineAudioContext(real || 2, frames, RATE); if (real) { ctx.destination.channelInterpretation = 'discrete'; if (limiter) await ctx.audioWorklet.addModule(new URL('./live-worklet.js', import.meta.url)); } const room = new Room(ctx, ears, { limiter, real }); room.headphones = headphones;
   room.update({ ...state, compare }, from); if (compare === false && state.autoGain) room.auto.gain.value = state.autoGain;
   const src = new AudioBufferSourceNode(ctx, { buffer: song.layers }); src.connect(room.input); room.out.connect(ctx.destination); src.start(0, from, length);
   const step = room.anyMoving ? .1 : 1;
@@ -135,17 +164,17 @@ export async function render(song, state, ears, headphones, { from = 0, length =
   return ctx.startRendering();
 }
 
-const loudness = async buf => {      // roughly how loud it sounds, ignoring deep bass and favouring presence
-  const c = new OfflineAudioContext(2, buf.length, RATE), s = new AudioBufferSourceNode(c, { buffer: buf }), a = new BiquadFilterNode(c, { type: 'highpass', frequency: 60 }), b = new BiquadFilterNode(c, { type: 'highshelf', frequency: 1700, gain: 4 });
-  s.connect(a).connect(b).connect(c.destination); s.start(); const o = await c.startRendering(); let e = 0; for (let ch = 0; ch < 2; ch++) { const d = o.getChannelData(ch); for (let i = 4800; i < d.length; i++) e += d[i] * d[i]; } return Math.sqrt(e / (2 * o.length)) + 1e-9;
+const loudness = async (buf, real) => {      // roughly how loud it sounds, ignoring deep bass and favouring presence
+  const c = new OfflineAudioContext(buf.numberOfChannels, buf.length, RATE), s = new AudioBufferSourceNode(c, { buffer: buf }), a = new BiquadFilterNode(c, { type: 'highpass', frequency: 60 }), b = new BiquadFilterNode(c, { type: 'highshelf', frequency: 1700, gain: 4 });
+  s.connect(a).connect(b).connect(c.destination); s.start(); const o = await c.startRendering(); let e = 0; for (let ch = 0; ch < o.numberOfChannels; ch++) { if (real && ch === 3) continue; const d = o.getChannelData(ch); for (let i = 4800; i < d.length; i++) e += d[i] * d[i]; } return Math.sqrt(e / (2 * o.length)) + 1e-9;
 };
 // The gain that makes the room exactly as loud as the original song, judged on its loudest few seconds.
-export async function matchLoudness(song, state, ears, headphones) {
+export async function matchLoudness(song, state, ears, headphones, real = 0) {
   const length = Math.min(4, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0));
   // Headphone settings and song polish are left out: only the room itself should be levelled.
   const st = { ...state, autoGain: 1, speakers: state.speakers.map(s => ({ ...s, solo: false })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0 } };
-  const go = compare => render(song, st, ears, headphones, { from, length, compare }).then(loudness);
-  const [wet, dry] = await Promise.all([go(false), song.dryLoud || go(true)]); song.dryLoud = dry;
+  const go = compare => render(song, st, ears, headphones, { from, length, compare, real }).then(b => loudness(b, real));
+  const [wet, dry] = await Promise.all([go(false), song['dryLoud' + real] || go(true)]); song['dryLoud' + real] = dry;
   return wet < 1e-6 ? 1 : Math.min(6, Math.max(.05, dry / wet));
 }
 

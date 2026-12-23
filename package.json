@@ -1,7 +1,7 @@
 {
  "name": "soundstage-3d",
  "productName": "Soundstage 3D",
- "version": "1.1.0",
+ "version": "1.2.0",
  "description": "Turn any song into a speaker room you build yourself, heard on headphones.",
  "type": "module",
  "main": "main.cjs",
@@ -10,7 +10,7 @@
  "private": true,
  "scripts": {
   "start": "electron .",
-  "test": "node test/dsp.test.mjs",
+  "test": "node test/dsp.test.mjs && node test/live.test.mjs",
   "dist": "electron-builder --win nsis --x64"
  },
  "dependencies": {

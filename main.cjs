@@ -1,5 +1,5 @@
 const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, net, globalShortcut, Menu } = require('electron');
-const path = require('node:path'), fs = require('node:fs/promises'), { existsSync } = require('node:fs'), { spawn } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
+const os = require('node:os'), path = require('node:path'), fs = require('node:fs/promises'), { existsSync } = require('node:fs'), { spawn } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
 const here = __dirname, ui = path.join(here, 'renderer');
 const AUDIO = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff', 'alac', 'ape', 'mka', 'webm', 'mp4', 'm4b', 'wv', 'ac3', 'dts'];
 const isAudio = p => AUDIO.includes(path.extname(p).slice(1).toLowerCase()), SETUP = 'stage3d';
@@ -16,8 +16,10 @@ app.whenReady().then(() => {
     return file.startsWith(ui + path.sep) ? net.fetch(pathToFileURL(file).toString()) : new Response('', { status: 403 });
   });
   // "media" only lets the app list output devices by name; nothing is ever recorded.
-  session.defaultSession.setPermissionCheckHandler((_, p) => ['media', 'speaker-selection', 'fullscreen'].includes(p));
-  session.defaultSession.setPermissionRequestHandler((_, p, done) => done(['speaker-selection', 'fullscreen'].includes(p)));
+  session.defaultSession.setPermissionCheckHandler((_, p) => ['media', 'speaker-selection', 'fullscreen', 'display-capture'].includes(p));
+  session.defaultSession.setPermissionRequestHandler((_, p, done) => done(['speaker-selection', 'fullscreen', 'display-capture'].includes(p)));
+  // Live mode: hand over the PC's sound. The picture is only this window, and the page drops it at once.
+  session.defaultSession.setDisplayMediaRequestHandler((req, done) => done(req.frame?.url.startsWith('app://ui/') ? { video: req.frame, audio: 'loopback' } : {}));
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 940, minHeight: 620, show: false, backgroundColor: '#1c0b0e', title: 'Soundstage 3D', icon: path.join(here, 'build', 'icon.png'),
@@ -34,7 +36,8 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 
 const on = (name, fn) => ipcMain.handle(name, async (_, ...a) => { try { return { ok: await fn(...a) }; } catch (e) { return { error: e.message || String(e) }; } });
-on('startup', async () => ({ settings: await fs.readFile(store(), 'utf8').then(JSON.parse).catch(() => null), music: app.getPath('music'), files: process.argv.slice(1).filter(openable), version: app.getVersion() }));
+on('startup', async () => ({ settings: await fs.readFile(store(), 'utf8').then(JSON.parse).catch(() => null), music: app.getPath('music'), files: process.argv.slice(1).filter(openable), version: app.getVersion(), system: { windows: process.platform === 'win32', selfFree: process.platform === 'win32' && Number(os.release().split('.')[2]) >= 19041 } }));
+on('soundSettings', async what => { if (process.platform !== 'win32') return; if (what === 'speakers') spawn('control.exe', ['mmsys.cpl,,0'], { detached: true, stdio: 'ignore' }).unref(); else await shell.openExternal('ms-settings:sound'); });
 let saving = Promise.resolve();
 on('saveSettings', s => saving = saving.catch(() => {}).then(async () => { const t = store() + '.tmp'; await fs.writeFile(t, JSON.stringify(s)); await fs.rename(t, store()); }));
 on('pickSongs', async () => (await dialog.showOpenDialog(win, { title: 'Add songs', defaultPath: app.getPath('music'), properties: ['openFile', 'multiSelections'], filters: [{ name: 'Music', extensions: AUDIO }] })).filePaths);

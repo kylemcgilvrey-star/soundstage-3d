@@ -1,0 +1,2 @@
+import { execSync } from 'node:child_process';
+export default async ({ app, wait, log }) => { log(await app(async () => { const r = []; for (const o of __app.outs) { const c = new AudioContext(); await c.setSinkId(o.deviceId === 'default' ? '' : o.deviceId).catch(e => r.push(e.message)); r.push([o.label, c.destination.maxChannelCount, c.sampleRate]); c.close(); } return r; })); await app(() => __app.play(true)); await wait(800); log(execSync('pactl list sink-inputs | grep -i "driver\\|Sample Spec\\|channel map\\|application.name\\|media.name\\|client.api"') + ''); };
