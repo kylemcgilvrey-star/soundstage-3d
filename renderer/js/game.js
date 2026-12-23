@@ -50,10 +50,15 @@ export class GameMix {
     const goal = !real && this.spread ? 1 : 0; if (goal || this.surround > 0) { this.split.push(x[0], x[1], this.layers, n); this.warm += n; } else this.warm = 0;
     // 5.1 has one surround pair for two pairs of speakers, so both play it, as a receiver does.
     // It takes a while of one pair playing alone to be sure: in real 7.1, a sound may simply be at the side.
-    const one = real && this.kind === '5.1' && Math.abs(this.alone || 0) > 4 * R ? Math.sign(this.alone) : 0, ds = n / (.04 * R), move = (v, g) => v < g ? Math.min(g, v + ds) : Math.max(g, v - ds), s0 = this.surround, s1 = this.surround = goal && this.warm < this.size + 1024 ? s0 : move(s0, goal), p0 = this.pairs, p1 = this.pairs = move(p0, one);
+    const one = real && this.kind === '5.1' && Math.abs(this.alone || 0) > 12 * R ? Math.sign(this.alone) : 0, ds = n / (.04 * R), move = (v, g) => v < g ? Math.min(g, v + ds) : Math.max(g, v - ds), s0 = this.surround, s1 = this.surround = goal && this.warm < this.size + 1024 ? s0 : move(s0, goal), p0 = this.pairs, p1 = this.pairs = move(p0, one);
     if (p0 || p1) for (const k of [0, 1]) { const S = x[6 + k], B = x[4 + k]; for (let i = 0; i < n; i++) { const q = p0 + (p1 - p0) * i / n, s = S[i], b = B[i]; if (q > 0) { S[i] = s * (1 - .29 * q); B[i] = b + s * .71 * q; } else { B[i] = b * (1 + .29 * q); S[i] = s - b * .71 * q; } } }
     if (s0 || s1) { const [b0, b1, b2, a1, a2] = this.lp, z = this.z; for (let i = 0; i < n; i++) { const g = s0 + (s1 - s0) * i / n; for (let c = 0; c < 8; c++) { const m = SPREAD[c]; let v = 0; for (let k = 0; k < 8; k++) v += m[k] * this.layers[k][i]; if (c === 3) { const o = b0 * v + z[0]; z[0] = b1 * v - a1 * o + z[1]; z[1] = b2 * v - a2 * o; v = o; } x[c][i] = x[c][i] * (1 - g) + v * g; } } }
     if (this.vol !== this.volume || this.vol !== 1) { const a = this.vol, b = this.vol + (this.volume - this.vol) * .2; this.vol = Math.abs(b - this.volume) < 1e-5 ? this.volume : b; for (let c = 0; c < 8; c++) for (let i = 0; i < n; i++) x[c][i] *= a + (this.vol - a) * i / n; }
+  }
+  // For live PC sound: the two channels are taken apart into the same eight layers a song has.
+  runLayers(x, n = 128) {
+    const p = this.peak, L = x[0], R = x[1]; let m = 0; for (let i = 0; i < n; i++) { L[i] += .707 * (x[2][i] + x[4][i] + x[6][i]); R[i] += .707 * (x[2][i] + x[5][i] + x[7][i]); const a = Math.max(Math.abs(L[i]), Math.abs(R[i])); if (a > m) m = a; } p[0] = Math.max(p[0], m);
+    this.kind = m > 3e-5 ? 'stereo' : this.kind; this.split.push(L, R, this.layers, n); const a = this.vol, b = a + (this.volume - a) * .2; this.vol = Math.abs(b - this.volume) < 1e-5 ? this.volume : b; for (let c = 0; c < 8; c++) for (let i = 0; i < n; i++) x[c][i] = this.layers[c][i] * (a + (this.vol - a) * i / n);
   }
   levels() { const p = Array.from(this.peak); this.peak.fill(0); return p; }
 }

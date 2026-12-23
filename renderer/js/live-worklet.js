@@ -11,14 +11,14 @@ registerProcessor('limiter', class extends AudioWorkletProcessor {
 });
 registerProcessor('game-in', class extends AudioWorkletProcessor {
   constructor({ processorOptions: o }) {
-    super(); this.wait = new Waiting(sampleRate); this.mix = new GameMix(o.size, sampleRate); this.mix.spread = o.spread; this.n = 0;
+    super(); this.wait = new Waiting(sampleRate); this.mix = new GameMix(o.size, sampleRate); this.mix.spread = o.spread; this.layers = o.layers; this.n = 0;
     this.port.onmessage = ({ data: d }) => {
       if (d.format) this.wait.format(d.format); if ('spread' in d) this.mix.spread = d.spread; if ('volume' in d) this.mix.volume = d.volume; if (d.stop) { this.done = true; this.pipe?.close(); }
       if (d.pipe) { this.pipe = d.pipe; d.pipe.onmessage = ({ data: b }) => { if (typeof b === 'number') this.mix.volume = b; else this.wait.put(new Float32Array(b.buffer, b.byteOffset, b.byteLength >> 2)); }; d.pipe.start?.(); }
     };
   }
   process(_, [o]) {
-    this.wait.take(o, 128); this.mix.run(o, 128);
+    this.wait.take(o, 128); this.layers ? this.mix.runLayers(o, 128) : this.mix.run(o, 128);
     if (++this.n % 20 === 0) this.port.postMessage({ levels: this.mix.levels(), kind: this.mix.kind, spread: this.mix.surround > .5, delay: this.wait.delay, slips: this.wait.slips }); return !this.done;
   }
 });
