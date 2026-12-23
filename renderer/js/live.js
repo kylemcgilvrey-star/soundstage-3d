@@ -48,6 +48,25 @@ export class LiveSplit {
   }
 }
 
+// Live sound with the AI models doing the separating. They need to hear what comes next as well as what came before, so everything is played
+// `delay` samples late. The quick split fills the waiting line at once, and the better layers replace it as they arrive. So if one is ever late,
+// the sound simply goes on with the quick version for that moment.
+export class StudioLine {
+  constructor({ delay, hop, size = 2048 }, rate = 48000) { this.len = 1; while (this.len < delay + rate) this.len *= 2; Object.assign(this, { delay, hop, size, at: 0, good: 0, late: 0 }); this.ring = Array.from({ length: 8 }, () => new Float32Array(this.len)); this.quick = new LiveSplit(size, rate); this.tmp = Array.from({ length: 8 }, () => new Float32Array(128)); this.newL = new Float32Array(hop); this.newR = new Float32Array(hop); this.fill = 0; }
+  // Returns the last `hop` samples each time that many have come in, for the models.
+  push(L, R, out, n) {
+    const { ring, tmp, len } = this, m = len - 1, w = this.at - this.size + len, r = this.at - this.delay; this.quick.push(L, R, tmp, n); let ready = null;
+    for (let c = 0; c < 8; c++) { const b = ring[c], t = tmp[c], o = out[c]; for (let i = 0; i < n; i++) { b[(w + i) & m] = t[i]; o[i] = r + i < 0 ? 0 : b[(r + i) & m]; } }
+    for (let i = 0; i < n; i++) { this.newL[this.fill] = L[i]; this.newR[this.fill] = R[i]; if (++this.fill === this.hop) { ready = { end: this.at + i + 1, l: this.newL.slice(), r: this.newR.slice() }; this.fill = 0; } }
+    this.at += n; return ready;
+  }
+  // Better layers for the samples from `from` on. What has already been played is skipped, and each end fades into what is there.
+  put(from, layers, fade) {
+    const n = layers[0].length, to = from + n, start = Math.max(from, this.at - this.delay + 256, 0), m = this.len - 1; if (start > from + fade) this.late++; if (start >= to - 2 * fade) return; this.good = to;
+    for (let c = 0; c < 8; c++) { const b = this.ring[c], x = layers[c]; for (let p = start; p < to; p++) { const g = Math.min(1, (p - start + 1) / fade, (to - p) / fade), q = p & m; b[q] += (x[p - from] - b[q]) * g; } }
+  }
+}
+
 // Keeps every channel under the ceiling with one shared gain, so the balance between speakers never shifts.
 export class Limiter {
   constructor(channels, rate = 48000, top = .97, ahead = .003) { this.top = top; this.len = Math.round(ahead * rate); this.buf = Array.from({ length: channels }, () => new Float32Array(this.len)); this.want = new Float32Array(this.len).fill(1); this.at = 0; this.gain = 1; this.up = 1 - Math.exp(-1 / (.15 * rate)); this.low = 1; this.age = 0; }

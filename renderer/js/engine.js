@@ -92,14 +92,14 @@ class Speaker {
   // While your head is followed, the straight sound has two short filters of its own that take turns. Each new one is ready in
   // about 10 ms, so it can keep up with a camera. Returns false if the last change is still fading in.
   turn(head, state) {
-    const c = this.room.ctx, now = c.currentTime; if (now < (this.free || 0)) return false; const first = !this.pair, { ir, wait } = directIR(this.room.ears, this.tr, state.listener.yaw, state.phones.head / 100, head);
+    const c = this.room.ctx, now = c.currentTime; if (now < (this.idle || 0)) return false; const first = !this.pair, { ir, wait } = directIR(this.room.ears, this.tr, state.listener.yaw, state.phones.head / 100, head);
     this.pair ||= [0, 1].map(() => { const far = new DelayNode(c, { maxDelayTime: .11, channelCount: 1, channelCountMode: 'explicit' }), conv = new ConvolverNode(c, { disableNormalization: true }), out = new GainNode(c, { gain: 0 }); this.vol.connect(far).connect(conv).connect(out).connect(this.room.sum); return { far, conv, out }; });
     const [old, next] = this.pair, buf = new AudioBuffer({ length: ir[0].length, numberOfChannels: 2, sampleRate: RATE }); buf.copyToChannel(ir[0], 0); buf.copyToChannel(ir[1], 1); next.far.delayTime.value = wait / RATE; next.conv.buffer = buf;
     const a = now + (first ? .045 : .01), b = a + (first ? .055 : .016), fade = (p, x, y) => { p.cancelScheduledValues(0); p.setValueAtTime(x, now); p.setValueAtTime(x, a); p.linearRampToValueAtTime(y, b); };
-    fade(next.out.gain, 0, 1); if (!first) fade(old.out.gain, 1, 0); this.pair.reverse(); this.free = b + .002; this.turned = head; return true;
+    fade(next.out.gain, 0, 1); if (!first) fade(old.out.gain, 1, 0); this.pair.reverse(); this.idle = b + .002; this.turned = head; return true;
   }
   unturn() {
-    const p = this.pair; if (!p) return; this.pair = null; const c = this.room.ctx, a = Math.max(c.currentTime + .045, this.free || 0), g = p[0].out.gain; g.setValueAtTime(1, a); g.linearRampToValueAtTime(0, a + .055); this.free = 0; setTimeout(() => this.dropPair(p), 400);
+    const p = this.pair; if (!p) return; this.pair = null; const c = this.room.ctx, a = Math.max(c.currentTime + .045, this.idle || 0), g = p[0].out.gain; g.setValueAtTime(1, a); g.linearRampToValueAtTime(0, a + .055); this.idle = 0; setTimeout(() => this.dropPair(p), 400);
   }
   dropPair(p) { for (const q of p) { try { this.vol.disconnect(q.far); } catch { /* the speaker is gone already */ } q.far.disconnect(); q.conv.disconnect(); q.out.disconnect(); } }
   // The same for real speakers: only the shares change.

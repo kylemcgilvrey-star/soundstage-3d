@@ -1,0 +1,10 @@
+// The live line keeps every sample in place whatever arrives when, and long songs are joined up without a seam.
+import assert from 'node:assert'; import { createRequire } from 'node:module'; import { StudioLine } from '../renderer/js/live.js';
+{ const N = 48000 * 6, hop = 24000, delay = 72000, line = new StudioLine({ delay, hop }), L = Float32Array.from({ length: N }, (_, i) => Math.sin(i * .05) * .3 + Math.sin(i * .0131) * .2), R = L.map((v, i) => v * .5 + Math.sin(i * .021) * .1), out = Array.from({ length: 8 }, () => new Float32Array(128)), sum = new Float32Array(N); let sent = 0, last = 0, better = 0;
+  for (let i = 0; i + 128 <= N; i += 128) {
+    const m = line.push(L.subarray(i, i + 128), R.subarray(i, i + 128), out, 128); for (let k = 0; k < 128; k++) { sum[i + k] = out[0][k] + out[1][k] + out[2][k] + out[4][k] + out[6][k]; better += out[3][k] === .125; }
+    if (m) { assert.equal(m.end, ++sent * hop); assert.equal(m.l[hop - 1], L[m.end - 1]); if (sent !== 7) { const to = m.end - 9600, from = Math.max(0, last - 4800); last = to; line.put(from, Array.from({ length: 8 }, (_, c) => L.slice(from, to).map(v => c === 0 ? v - .25 : c === 1 ? .25 : c === 3 ? .125 : 0)), 4800); } }      // one piece never comes
+  }
+  let worst = 0; for (let i = delay + 128; i < N - 128; i++) worst = Math.max(worst, Math.abs(sum[i] - L[i - delay])); console.log('live line: largest error', worst.toExponential(1), 'share of better layers', (better / (N - delay)).toFixed(2)); assert(worst < 1e-5 && better / (N - delay) > .6); }
+{ const p = createRequire(import.meta.url)('../separator/roformer.cjs'), l = Float32Array.from({ length: p.PIECE }, (_, i) => Math.sin(i * .03) * .4), r = Float32Array.from({ length: p.PIECE }, (_, i) => Math.sin(i * .017) * .3), [a, b] = p.toSound(p.toPicture(l, r)); let e = 0; for (let i = 0; i < l.length; i++) e = Math.max(e, Math.abs(a[i] - l[i]), Math.abs(b[i] - r[i])); console.log('sound to picture and back', e.toExponential(1)); assert(e < 1e-5); }
+console.log('studio ok');

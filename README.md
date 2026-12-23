@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.10.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.11.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -16,7 +16,12 @@ Every push to `main` also builds the installer on Windows, installs it and opens
 
 ## How a song is prepared
 
-It opens at once with a quick split, then an AI model (HTDemucs, run on the graphics card if that is faster, otherwise on the processor) separates vocals, bass, drums and the rest in the background and takes over without a gap. Results are kept in the app's data folder, up to 3 GB. The model runs in `separator/`, a small Node program of its own, because its runtime crashes inside Electron.
+It opens at once with a quick split, then AI models separate vocals, bass, drums and the rest in the background and take over without a gap. They run on the graphics card if that is faster, otherwise on the processor. Results are kept in the app's data folder, up to 6 GB.
+
+- **Standard** is one model (HTDemucs), which comes with the app.
+- **Best** finds the voices with a larger model (Mel-Band RoFormer), then the drums and bass with two specialists (HTDemucs FT) in what is left. The app downloads these three once, when asked (0.8 GB, exact versions and checksums in `main.cjs`).
+
+The voice's own echo and width goes to the ambience layer, so no singing is left in the instruments. "Live PC sound" has a mode that does the same as the sound arrives (`live-studio.js`): it measures how fast the PC is, picks the models and the delay to match, and falls back to the quick split for any moment that comes late. The models run in `separator/`, a small Node program of its own, because their runtime crashes inside Electron.
 
 ## The speakers
 
@@ -62,4 +67,4 @@ VB-CABLE is made by VB-Audio (vb-cable.com) and is donationware. It is included 
 
 ## Credits
 
-Song separation: HTDemucs by Meta (MIT), converted by StemSplitio, run with ONNX Runtime (MIT) and DirectML. Ear measurements: TH Köln (Neumann KU 100, CC BY-SA 3.0), MIT Media Lab (KEMAR), IRCAM (LISTEN). They were equalised and resampled for this app. Headphone corrections: AutoEq (MIT). Face finder: MediaPipe by Google (Apache 2.0). Also three.js, music-metadata, Electron and FFmpeg (GPLv3). Licences are in `licenses/`.
+Song separation: HTDemucs by Meta (MIT), converted by StemSplitio, and Mel-Band RoFormer vocals by Kimberley Jensen (MIT), converted by audiojs, run with ONNX Runtime (MIT) and DirectML. Ear measurements: TH Köln (Neumann KU 100, CC BY-SA 3.0), MIT Media Lab (KEMAR), IRCAM (LISTEN). They were equalised and resampled for this app. Headphone corrections: AutoEq (MIT). Face finder: MediaPipe by Google (Apache 2.0). Also three.js, music-metadata, Electron and FFmpeg (GPLv3). Licences are in `licenses/`.

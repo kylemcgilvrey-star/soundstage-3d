@@ -1,5 +1,5 @@
 const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, net, globalShortcut, Menu, MessageChannelMain } = require('electron');
-const os = require('node:os'), path = require('node:path'), fs = require('node:fs/promises'), { existsSync, readFileSync, rmSync } = require('node:fs'), { spawn, execFile, execFileSync } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
+const os = require('node:os'), path = require('node:path'), fs = require('node:fs/promises'), { existsSync, readFileSync, rmSync, createReadStream } = require('node:fs'), { spawn, execFile, execFileSync } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
 const here = __dirname, ui = path.join(here, 'renderer');
 const AUDIO = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff', 'alac', 'ape', 'mka', 'webm', 'mp4', 'm4b', 'wv', 'ac3', 'dts'];
 const isAudio = p => AUDIO.includes(path.extname(p).slice(1).toLowerCase()), SETUP = 'stage3d';
@@ -122,31 +122,53 @@ on('openLink', async what => shell.openExternal({ cable: 'https://vb-audio.com/C
 app.on('will-quit', () => { if (game) stopGame(); });
 
 // ---------- the AI separator
-const frames = require('./separator/frames.cjs'), aiDir = () => app.isPackaged ? path.join(process.resourcesPath, 'separator') : path.join(here, 'separator'), model = () => app.isPackaged ? path.join(aiDir(), 'htdemucs.onnx') : process.env.MODEL || path.join(here, 'vendor', 'htdemucs.onnx');
+const frames = require('./separator/frames.cjs'), aiDir = () => app.isPackaged ? path.join(process.resourcesPath, 'separator') : path.join(here, 'separator'), base = () => app.isPackaged ? path.join(aiDir(), 'htdemucs.onnx') : process.env.MODEL || path.join(here, 'vendor', 'htdemucs.onnx');
+// The best separation needs three more models. They are large, so they are only downloaded when you ask for them, from the exact versions named here.
+const HUB = process.env.STAGE_TEST && process.env.HUB || 'https://huggingface.co/', PACK = [
+  ['vocals', 'phuongnse/mel-roformer-kim-onnx/resolve/9151f81ee8e4f7dd96598dbeeb1b186b939911be/mel-roformer.fp16.onnx', 'adcbbb826f12453fbb86652b503242d565a9c81cdef1bca2fe0e54752eba91ef', 464050097],
+  ['drums', 'StemSplitio/htdemucs-ft-onnx/resolve/8616370ed541bc183dbe15fb0d54d5f49918f47e/htdemucs_ft_drums_fp16weights.onnx', '047764dff888cfb87da917013377d4ec7a134f7419cbe486d9c339aa17975ddd', 165612636],
+  ['bass', 'StemSplitio/htdemucs-ft-onnx/resolve/8616370ed541bc183dbe15fb0d54d5f49918f47e/htdemucs_ft_bass_fp16weights.onnx', 'b533037176b14b2df31c92a5d5b3d5660d0811b9b360d3db761964768b079961', 165612636],
+];
+const packDir = () => process.env.PACK || path.join(app.getPath('userData'), 'models'), packFile = n => path.join(packDir(), `${n}-${PACK.find(p => p[0] === n)[2].slice(0, 8)}.onnx`), modelFile = n => n === 'base' ? base() : packFile(n), havePack = () => PACK.every(([n]) => existsSync(packFile(n)));
+let getting = null;
+on('packGet', async () => {
+  if (getting) return; const stop = getting = new AbortController(), total = PACK.reduce((a, p) => a + p[3], 0); let before = 0, told = 0; try {
+    await fs.mkdir(packDir(), { recursive: true }); const room = await fs.statfs(packDir()).catch(() => null); if (room && room.bavail * room.bsize < total * 1.2) throw new Error('There is not enough free disk space. It needs about 1 GB.');
+    for (const [n, url, sum, size] of PACK) {
+      if (!existsSync(packFile(n))) {
+        const part = packFile(n) + '.part', hash = createHash('sha256'); let watch; const stuck = new AbortController(), alive = () => { clearTimeout(watch); watch = setTimeout(() => stuck.abort(), 40000); }; let at = (await fs.stat(part).catch(() => null))?.size || 0; if (at >= size) { await fs.rm(part, { force: true }); at = 0; }      // carries on with what an interrupted download left
+        if (at) for await (const b of createReadStream(part)) hash.update(b); alive(); const r = await session.fromPartition('models').fetch(HUB + url, { signal: AbortSignal.any([stop.signal, stuck.signal]), headers: at ? { Range: `bytes=${at}-` } : {} }); if (!r.ok) throw new Error(`The download site answered with an error (${r.status}).`); if (at && r.status !== 206) throw new Error('The download could not be continued. Try again.');
+        const f = await fs.open(part, 'a'); try { for await (const b of r.body) { alive(); hash.update(b); await f.writeFile(b); at += b.length; if (Date.now() - told > 200) { told = Date.now(); win?.webContents.send('pack', (before + at) / total); } } } finally { clearTimeout(watch); await f.close(); }
+        if (hash.digest('hex') !== sum) { await fs.rm(part, { force: true }); throw new Error('The download arrived damaged. Try again.'); } await fs.rename(part, packFile(n));
+      } before += size;
+    } return true;
+  } catch (e) { if (stop.signal.aborted) return false; throw e.cause || e.name === 'AbortError' || /net::|fetch|terminated|aborted/i.test(e.message) ? new Error('The download stopped. Check the internet connection and try again: it carries on where it left off.') : e; } finally { getting = null; }
+});
+on('packStop', () => getting?.abort());
 let ai = null, aiId = 0, useGpu = process.platform === 'win32'; const waiting = new Map();
 function startAi() {
-  const own = path.join(aiDir(), 'node.exe'), child = spawn(app.isPackaged ? own : process.env.NODE || 'node', [path.join(aiDir(), 'splitter.cjs')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }), me = { child, ready: null };
-  frames.receive(child.stdout, (m, [vocals, bass, drumsL, drumsR]) => { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); clearTimeout(w.t); m.error ? w.no(new Error(m.error)) : w.ok({ on: m.ok, vocals, bass, drumsL, drumsR }); });
+  const own = path.join(aiDir(), 'node.exe'), child = spawn(app.isPackaged ? own : process.env.NODE || 'node', [path.join(aiDir(), 'splitter.cjs')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }), me = { child, known: new Set() };
+  frames.receive(child.stdout, (m, parts) => { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); clearTimeout(w.t); m.error ? w.no(new Error(m.error)) : w.ok({ on: m.ok, ms: m.ms, parts }); });
   const gone = () => { if (ai === me) ai = null; for (const [id, w] of waiting) if (w.me === me) { waiting.delete(id); clearTimeout(w.t); w.no(Object.assign(new Error('The separator stopped.'), { died: true })); } };
   child.on('error', gone); child.on('exit', gone); child.stdin.on('error', () => {});
-  me.ask = (msg, ms, arrays) => new Promise((ok, no) => { const id = ++aiId; waiting.set(id, { ok, no, me, t: setTimeout(() => child.kill(), ms) }); frames.send(child.stdin, { id, ...msg }, arrays); });
-  me.ready = me.ask({ open: model(), gpu: useGpu }, 120000); me.ready.catch(() => {}); return me;
+  me.ask = (msg, ms, arrays) => new Promise((ok, no) => { const id = ++aiId; waiting.set(id, { ok, no, me, t: setTimeout(() => child.kill(), ms) }); frames.send(child.stdin, { id, ...msg }, arrays); }); return me;
 }
-on('partsReady', () => existsSync(model()));
-let aiQueue = Promise.resolve(), aiRest; on('partsRun', (l, r) => { const job = aiQueue.then(async () => {
-  clearTimeout(aiRest); try { for (;;) { ai ||= startAi(); try { await ai.ready; return await ai.ask({ file: model() }, useGpu ? 90000 : 240000, [l, r]); } catch (e) { if (e.died && useGpu) { useGpu = false; continue; } throw e; } } }
+on('partsReady', () => existsSync(base()) ? { best: havePack(), size: PACK.reduce((a, p) => a + p[3], 0), getting: !!getting } : null);
+// One piece of sound through one model. Without sound it only gets the model ready.
+let aiQueue = Promise.resolve(), aiRest; on('partsRun', (model, l, r) => { const job = aiQueue.then(async () => {
+  clearTimeout(aiRest); const file = modelFile(model); try { for (;;) { ai ||= startAi(); const a = ai, q = { model, file, gpu: useGpu }; try { if (!a.known.has(model)) { await a.ask(q, 180000); a.known.add(model); } return l ? await a.ask(q, useGpu ? 90000 : 400000, [l, r]) : null; } catch (e) { if (e.died && useGpu) { useGpu = false; continue; } throw e; } } }
   finally { aiRest = setTimeout(() => { const a = ai; ai = null; a?.child.kill(); }, 60000); }      // frees the memory once no song needs it
 }); aiQueue = job.catch(() => {}); return job; });
 app.on('will-quit', () => ai?.child.kill());
 
 // Finished separations are kept, so a song is ready at once the next time. The oldest go when the space is used up.
-const KEEP = 3e9, partsDir = () => path.join(app.getPath('userData'), 'parts');
-const partsFile = async p => { if (!isAudio(p)) throw new Error('That is not a music file.'); const st = await fs.stat(p); return path.join(partsDir(), createHash('sha1').update([p, st.size, Math.round(st.mtimeMs), 'htdemucs-1'].join('|')).digest('hex')); };
+const KEEP = 6e9, partsDir = () => path.join(app.getPath('userData'), 'parts');
+const partsFile = async (p, how) => { if (!isAudio(p)) throw new Error('That is not a music file.'); const st = await fs.stat(p); return path.join(partsDir(), createHash('sha1').update([p, st.size, Math.round(st.mtimeMs), how === 'best' ? 'best-1' : 'base-2'].join('|')).digest('hex')); };
 const pipe = (args, input) => new Promise((ok, no) => { const f = spawn(ffmpeg(), ['-v', 'error', '-nostdin', '-y', ...args], { windowsHide: true }), out = []; f.stdout.on('data', d => out.push(d)); f.stderr.resume(); f.stdin.on('error', () => {}); f.on('error', no); f.on('close', c => c ? no(new Error('FFmpeg failed.')) : ok(Buffer.concat(out))); f.stdin.end(input); });
-const RAW = ['-f', 'f32le', '-ar', '44100', '-ch_layout', 'quad'];
-on('partsGet', async p => { const f = await partsFile(p); if (!existsSync(f + '.json')) return null; const meta = JSON.parse(await fs.readFile(f + '.json', 'utf8')), b = await pipe(['-i', f + '.flac', '-af', 'volume=2', '-f', 'f32le', '-']); if (b.length !== meta.bytes) return null; const now = new Date(); fs.utimes(f + '.flac', now, now).catch(() => {}); return { meta, data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; });
-on('partsPut', async (p, data, meta) => {
-  const f = await partsFile(p), dir = partsDir(); await fs.mkdir(dir, { recursive: true }); const tmp = f + '.part'; try { await pipe([...RAW, '-i', 'pipe:0', '-af', 'volume=.5', '-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac', tmp], Buffer.from(data)); await fs.rename(tmp, f + '.flac'); } finally { await fs.rm(tmp, { force: true }); }
+const RAW = ['-f', 'f32le', '-ar', '44100', '-ch_layout', '5.0'];
+on('partsGet', async (p, how) => { const f = await partsFile(p, how); if (!existsSync(f + '.json')) return null; const meta = JSON.parse(await fs.readFile(f + '.json', 'utf8')), b = await pipe(['-i', f + '.flac', '-af', 'volume=2', '-f', 'f32le', '-']); if (b.length !== meta.bytes) return null; const now = new Date(); fs.utimes(f + '.flac', now, now).catch(() => {}); return { meta, data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; });
+on('partsPut', async (p, how, data, meta) => {
+  const f = await partsFile(p, how), dir = partsDir(); await fs.mkdir(dir, { recursive: true }); const tmp = f + '.part'; try { await pipe([...RAW, '-i', 'pipe:0', '-af', 'volume=.5', '-c:a', 'flac', '-sample_fmt', 's32', '-f', 'flac', tmp], Buffer.from(data)); await fs.rename(tmp, f + '.flac'); } finally { await fs.rm(tmp, { force: true }); }
   await fs.writeFile(f + '.json', JSON.stringify({ ...meta, bytes: data.byteLength })); const all = []; for (const n of await fs.readdir(dir)) if (/^[0-9a-f]{40}\.flac$/.test(n)) { const st = await fs.stat(path.join(dir, n)); all.push([st.mtimeMs, st.size, path.join(dir, n)]); }
   let sum = 0; for (const [, size, n] of all.sort((a, b) => b[0] - a[0])) if ((sum += size) > KEEP) { await fs.rm(n.replace(/flac$/, 'json'), { force: true }); await fs.rm(n, { force: true }); }
 });
