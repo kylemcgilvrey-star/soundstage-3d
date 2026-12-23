@@ -118,11 +118,18 @@ static int tone(PCWSTR id) {
   Sleep(150); c->Stop(); return 0;
 }
 
-static int install(PCWSTR file) { SHELLEXECUTEINFOW x = {}; x.cbSize = sizeof x; x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC; x.lpVerb = L"runas"; x.lpFile = file; x.lpParameters = L"-i -h"; x.nShow = SW_SHOWNORMAL; if (!ShellExecuteExW(&x) || !x.hProcess) { fprintf(stderr, GetLastError() == ERROR_CANCELLED ? "Windows needs your permission to add the device, and it was not given.\n" : "The device installer did not start.\n"); return 1; } WaitForSingleObject(x.hProcess, 180000); return 0; }
+static int runAs(PCWSTR args) { wchar_t me[MAX_PATH]; GetModuleFileNameW(nullptr, me, MAX_PATH); SHELLEXECUTEINFOW x = {}; x.cbSize = sizeof x; x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC; x.lpVerb = L"runas"; x.lpFile = me; x.lpParameters = args; x.nShow = SW_HIDE; if (!ShellExecuteExW(&x) || !x.hProcess) { fprintf(stderr, GetLastError() == ERROR_CANCELLED ? "Windows needs your permission to add the device, and it was not given.\n" : "The device installer did not start.\n"); return 1; } WaitForSingleObject(x.hProcess, 180000); return 0; }
+static int install(PCWSTR file) { return runAs((std::wstring(L"install-now \"") + file + L"\"").c_str()); }
+// Runs with permission: the device's own installer, then a restart of the Windows sound service, which otherwise doesn't handle the new device properly until the PC restarts.
+static bool until(SC_HANDLE s, DWORD state) { SERVICE_STATUS st; for (int i = 0; i < 60; i++) { if (QueryServiceStatus(s, &st) && st.dwCurrentState == state) return true; Sleep(250); } return false; }
+static int installNow(PCWSTR file) {
+  std::wstring line = std::wstring(L"\"") + file + L"\" -i -h"; STARTUPINFOW si = {}; si.cb = sizeof si; PROCESS_INFORMATION pi = {}; if (!CreateProcessW(nullptr, &line[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return 1; WaitForSingleObject(pi.hProcess, 120000); Sleep(1500);
+  SC_HANDLE m = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), s = m ? OpenServiceW(m, L"audiosrv", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS) : nullptr; if (!s) return 1; SERVICE_STATUS st; ControlService(s, SERVICE_CONTROL_STOP, &st); until(s, SERVICE_STOPPED); StartServiceW(s, 0, nullptr); return until(s, SERVICE_RUNNING) ? 0 : 1;
+}
 
 int main() {
   int n = 0; wchar_t **a = CommandLineToArgvW(GetCommandLineW(), &n); CoInitializeEx(nullptr, COINIT_MULTITHREADED); std::wstring what = n > 1 ? a[1] : L"";
   if (what == L"list") return list(); if (what == L"roles") return roles(); if (n > 3 && what == L"role") return setRole(a[2], _wtoi(a[3])); if (n > 2 && what == L"set71") return setFormat(a[2], 8, MASK71, 24, 48000); if (n > 6 && what == L"format") return setFormat(a[2], _wtoi(a[3]), wcstoul(a[4], nullptr, 10), _wtoi(a[5]), _wtoi(a[6]));
-  if (n > 3 && what == L"volume") return setVolume(a[2], (float)_wtof(a[3])); if (n > 2 && what == L"default") return setDefault(a[2]); if (n > 2 && what == L"capture") return capture(a[2]); if (n > 2 && what == L"tone") return tone(a[2]); if (n > 2 && what == L"install") return install(a[2]);
+  if (n > 3 && what == L"volume") return setVolume(a[2], (float)_wtof(a[3])); if (n > 2 && what == L"default") return setDefault(a[2]); if (n > 2 && what == L"capture") return capture(a[2]); if (n > 2 && what == L"tone") return tone(a[2]); if (n > 2 && what == L"install") return install(a[2]); if (n > 2 && what == L"install-now") return installNow(a[2]);
   fprintf(stderr, "Unknown request.\n"); return 2;
 }

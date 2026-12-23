@@ -92,7 +92,7 @@ async function startGame() {
   } catch (e) { if (!sink) ctx.setSinkId('').catch(() => {}); toast('7.1 could not be turned on: ' + e.message, 9000); }
 }
 let gameTick = null, spreadStereo = true;
-async function addCable() { toast('Windows will ask for permission to add the device.', 9000); const was = usualOut()?.label, r = await pc.gameInstall(); await listOutputs(); await gameCheck(); if (r.opened) return toast('Download VB-CABLE there, unzip it, run VBCABLE_Setup_x64 as administrator, then come back.', 12000); toast(gameInfo.device ? 'The virtual 7.1 device is ready. Press Turn on.' : 'The device is not showing yet. Restart the PC, then open this again.', 9000); }
+async function addCable() { toast('Windows will ask for permission to add the device.', 9000); const r = await pc.gameInstall(); await listOutputs(); if (!r.opened) { await openAudio(); push(); await relevel(); } await gameCheck(); if (r.opened) return toast('Download VB-CABLE there, unzip it, run VBCABLE_Setup_x64 as administrator, then come back.', 12000); toast(gameInfo.device ? 'The virtual 7.1 device is ready. Press Turn on.' : 'The device is not showing yet. Restart the PC, then open this again.', 9000); }
 
 // ---------- outputs
 const loaded = new WeakSet(), modules = async c => { if (!loaded.has(c)) { await c.audioWorklet.addModule(new URL('./live-worklet.js', import.meta.url)); loaded.add(c); } };
