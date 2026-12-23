@@ -1,32 +1,33 @@
 import { bearing } from './brir.js';
-// What each speaker plays, as amounts of the seven song layers [C, SL, SR, AL, AR, DL, DR].
-export const LAYER_NAMES = ['Vocals and centre', 'Left instruments', 'Right instruments', 'Left ambience', 'Right ambience', 'Left drums', 'Right drums'];
+// What each speaker plays, as amounts of the eight song layers [V, B, DL, DR, OL, OR, AL, AR].
+export const LAYER_NAMES = ['Vocals', 'Bass', 'Left drums', 'Right drums', 'Left instruments', 'Right instruments', 'Left ambience', 'Right ambience'];
 export const FEEDS = {
-  auto: { name: 'Automatic by position' },
-  left: { name: 'Whole left channel', mix: [1, 1, 0, 1, 0, 1, 0] }, right: { name: 'Whole right channel', mix: [1, 0, 1, 0, 1, 0, 1] },
-  all: { name: 'Everything', mix: [1.41, .71, .71, .71, .71, .71, .71] },
-  vocals: { name: 'Vocals and centre', mix: [1.41, 0, 0, 0, 0, 0, 0] }, drums: { name: 'Drums', mix: [0, 0, 0, 0, 0, 1, 1] },
-  sideL: { name: 'Left instruments', mix: [0, 1, 0, 0, 0, 0, 0] }, sideR: { name: 'Right instruments', mix: [0, 0, 1, 0, 0, 0, 0] },
-  roomL: { name: 'Left ambience', mix: [0, 0, 0, 1.2, 0, 0, 0] }, roomR: { name: 'Right ambience', mix: [0, 0, 0, 0, 1.2, 0, 0] },
-  surL: { name: 'Left surround', mix: [0, .4, 0, 1.2, 0, .3, 0] }, surR: { name: 'Right surround', mix: [0, 0, .4, 0, 1.2, 0, .3] },
+  auto: { name: 'Its own share' },
+  vocals: { name: 'Vocals', mix: [1.41, 0, 0, 0, 0, 0, 0, 0] }, drums: { name: 'Drums', mix: [0, 0, 1, 1, 0, 0, 0, 0] }, bass: { name: 'Bass', mix: [0, 1.41, 0, 0, 0, 0, 0, 0] },
+  inst: { name: 'All instruments', mix: [0, 0, 0, 0, 1, 1, .7, .7] }, sideL: { name: 'Left instruments', mix: [0, 0, 0, 0, 1, 0, 0, 0] }, sideR: { name: 'Right instruments', mix: [0, 0, 0, 0, 0, 1, 0, 0] },
+  roomL: { name: 'Left ambience', mix: [0, 0, 0, 0, 0, 0, 1.5, 0] }, roomR: { name: 'Right ambience', mix: [0, 0, 0, 0, 0, 0, 0, 1.5] },
+  surL: { name: 'Left surround', mix: [0, 0, 0, 0, .8, 0, 1.4, 0] }, surR: { name: 'Right surround', mix: [0, 0, 0, 0, 0, .8, 0, 1.4] },
+  left: { name: 'Whole left channel', mix: [1, 1, 1, 0, 1, 0, 1, 0] }, right: { name: 'Whole right channel', mix: [1, 1, 0, 1, 0, 1, 0, 1] },
+  all: { name: 'Everything', mix: [1.41, 1.41, .71, .71, .71, .71, .71, .71] },
   custom: { name: 'My own mix' },
 };
-// Where each layer would like to come from, how tightly it holds to that spot, and its loudness.
-const WANT = [[0, 0, 9, 1.41], [50, 8, 7, 1], [-50, 8, 7, 1], [118, 30, 2.5, 1], [-118, 30, 2.5, 1], [36, 0, 8, 1], [-36, 0, 8, 1]];
+// Where each layer likes to sit: [directions as [azimuth, height]..., focus, loudness].
+const WANT = [[[[0, 0]], 12, 1.41], [[[30, 0], [-30, 0]], 8, 1.41], [[[33, 0]], 12, 1], [[[-33, 0]], 12, 1], [[[84, 5]], 7, 1.05], [[[-84, 5]], 7, 1.05], [[[138, 30]], 3, 1.5], [[[-138, 30]], 3, 1.5]];
 const unit = (az, el) => { const a = az * Math.PI / 180, e = el * Math.PI / 180; return [Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e)]; };
 
-// Works out every speaker's mix. Automatic speakers share each layer by how close they sit to its natural spot,
-// so nothing in the song goes missing however the speakers are arranged.
-export function resolveFeeds(state) {
-  const me = { ...state.listener, yaw: 0 }, auto = state.speakers.filter(s => s.feed === 'auto' && s.type !== 'sub'), out = new Map();
-  const dirs = auto.map(s => { const b = bearing(s, me); return unit(b.az, b.el); });
-  const mix = auto.map(() => new Array(7).fill(0));
-  WANT.forEach(([az, el, k, loud], layer) => {
-    const u = unit(az, el), w = dirs.map(d => ((1 + d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / 2) ** k), top = Math.max(...w, 1e-9);
-    const c = w.map(v => v / top < .12 ? 0 : v / top), n = Math.sqrt(c.reduce((a, v) => a + v * v, 0)) || 1;
-    c.forEach((v, i) => { mix[i][layer] = v / n * loud; });
+// Deals the song out between the speakers. Each part goes to the speaker nearest its natural spot, and is shared only
+// when two are about equally close. This runs when a layout is set up, never while a speaker is being moved: a part
+// has to travel with its speaker, or moving it would hardly be heard.
+export function dealParts(state, only) {
+  const me = { ...state.listener, yaw: 0 }, auto = state.speakers.filter(s => s.feed === 'auto' && s.type !== 'sub'), dirs = auto.map(s => { const b = bearing(s, me); return unit(b.az, b.el); }), mix = auto.map(() => new Array(8).fill(0));
+  WANT.forEach(([spots, focus, loud], layer) => {
+    const w = dirs.map(d => Math.max(...spots.map(p => { const u = unit(...p); return ((1 + d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / 2) ** focus; }))), top = Math.max(...w, 1e-9), c = w.map(v => v / top < .6 ? 0 : v / top), n = Math.sqrt(c.reduce((a, v) => a + v * v, 0)) || 1;
+    c.forEach((v, i) => { mix[i][layer] = +(v / n * loud).toFixed(3); });
   });
-  auto.forEach((s, i) => out.set(s.id, mix[i]));
-  for (const s of state.speakers) if (!out.has(s.id)) out.set(s.id, s.feed === 'custom' ? s.mix : s.feed === 'auto' ? FEEDS.all.mix : FEEDS[s.feed].mix);
-  return out;
+  auto.forEach((s, i) => { if (!only || s.id === only) s.mix = mix[i]; });
+  for (const s of state.speakers) if (s.feed === 'auto' && s.type === 'sub') s.mix = [...FEEDS.all.mix];
+  return state;
 }
+export const partsOf = s => s.feed === 'custom' || s.feed === 'auto' ? s.mix : FEEDS[s.feed].mix;
+// Parts of the song that no speaker is playing any more.
+export const missingParts = state => LAYER_NAMES.filter((_, i) => !state.speakers.some(s => s.type !== 'sub' && partsOf(s)[i] > .05));

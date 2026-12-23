@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = name => async (...a) => { const r = await ipcRenderer.invoke(name, ...a); if (r.error) throw new Error(r.error); return r.ok; };
-const api = {}; for (const n of ['startup', 'saveSettings', 'pickSongs', 'pickFolder', 'scan', 'tags', 'read', 'convert', 'askSave', 'writeSong', 'saveSetup', 'openSetup', 'reveal', 'mediaKeys']) api[n] = call(n);
+const api = {}; for (const n of ['startup', 'saveSettings', 'pickSongs', 'pickFolder', 'scan', 'tags', 'read', 'convert', 'partsReady', 'partsRun', 'partsGet', 'partsPut', 'askSave', 'writeSong', 'saveSetup', 'openSetup', 'reveal', 'mediaKeys']) api[n] = call(n);
 api.pathOf = f => webUtils.getPathForFile(f); api.onOpen = fn => ipcRenderer.on('open', (_, f) => fn(f)); api.onKey = fn => ipcRenderer.on('key', (_, k) => fn(k));
 api.testing = process.argv.includes('--stage-test');
 contextBridge.exposeInMainWorld('pc', api);

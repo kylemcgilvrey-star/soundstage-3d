@@ -1,5 +1,6 @@
+import { FFT } from './dsp.js';
 // The room model: works out what each ear hears from a speaker at a given spot.
-export const SPEED = 343, RATE = 48000, IR_LEN = 4608, REF = 2;     // REF: distance in metres at which a speaker is at 0 dB
+export const SPEED = 343, RATE = 48000, IR_LEN = 4608, REF = 2, LAW = .55;     // REF: distance in metres at which a speaker is at 0 dB
 
 export class Ears {
   constructor(buf) {
@@ -7,7 +8,28 @@ export class Ears {
     Object.assign(this, { nEl, nAz, taps });
     this.delay = new Float32Array(buf, 16, nEl * nAz * 2);
     this.fir = new Float32Array(buf, 16 + nEl * nAz * 8, nEl * nAz * 2 * taps);
+    this.raw = this.fir; this.rawDelay = this.delay;
     this.tmp = [new Float32Array(taps), new Float32Array(taps)]; this.d = [0, 0];
+  }
+  // Measured heads colour the sound even from straight ahead, which blurs vocals. This makes "ahead" perfectly neutral
+  // and keeps only how every other direction differs from it, scaled by `strength` (1 is lifelike, more is bolder).
+  // `even` takes out that share of the broad tone change both ears hear alike, so a speaker at the side stays as clear as
+  // one in front. The difference between the ears, and the fine detail that tells front from back, are left alone.
+  // The 1.4 to 6 kHz range, where voices and guitars are understood, is filled in further.
+  tune({ strength = 1.3, even = .7 } = {}) {
+    if (this.strength === strength) return this; this.strength = strength; const { taps, nAz, nEl } = this, N = 512, H = N / 2, fft = Ears.fft ||= new FFT(N), count = nEl * nAz * 2;
+    if (!this.logs) { this.logs = new Float32Array(count * (H + 1)); const re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < count; i += 2) { re.fill(0); im.fill(0); for (let k = 0; k < taps; k++) { re[k] = this.raw[i * taps + k]; im[k] = this.raw[(i + 1) * taps + k]; } fft.run(re, im); for (let k = 0; k <= H; k++) { const j = (N - k) % N, a = (re[k] + re[j]) / 2, b = (im[k] - im[j]) / 2, c = (im[k] + im[j]) / 2, d = (re[j] - re[k]) / 2; this.logs[i * (H + 1) + k] = Math.log(Math.hypot(a, b) + 1e-6); this.logs[(i + 1) * (H + 1) + k] = Math.log(Math.hypot(c, d) + 1e-6); } }
+      const flat = new Float64Array(H + 1), e0 = (nEl - 1) / 2 * nAz; let n = 0; for (let a = -3; a <= 3; a++) for (let ear = 0; ear < 2; ear++) { const i = ((e0 + (a + nAz) % nAz) * 2 + ear) * (H + 1); for (let k = 0; k <= H; k++) flat[k] += Math.exp(2 * this.logs[i + k]); n++; } this.front = Float64Array.from(flat, (_, k) => { const r = Math.max(1, k * .12); let s = 0, c = 0; for (let j = Math.max(0, Math.round(k - r)); j <= Math.min(H, k + r); j++) { s += flat[j]; c++; } return Math.log(s / c / n) / 2; }); }
+    this.fir = new Float32Array(count * taps); this.delay = this.rawDelay.map(v => v * (1 + (strength - 1) * .35)); const sum = new Float64Array(H + 2), tone = new Float64Array(H + 1), lo = -34 / 8.686, hi = 13 / 8.686, re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < count; i += 2) {      // minimum-phase filters by the cepstrum, two ears per transform
+      const A = i * (H + 1), B = A + H + 1; for (let k = 0; k <= H; k++) sum[k + 1] = sum[k] + (Math.exp(2 * strength * (this.logs[A + k] - this.front[k])) + Math.exp(2 * strength * (this.logs[B + k] - this.front[k]))) / 2;
+      for (let k = 0; k <= H; k++) { const p = Math.floor(k / 1.19), q = Math.min(H, Math.ceil(k * 1.19)), t = Math.log((sum[q + 1] - sum[p]) / (q + 1 - p) + 1e-9) / 2; tone[k] = t * (t < 0 && k > 14 && k < 64 ? even + (1 - even) * .7 : even); }
+      for (let k = 0; k <= H; k++) { const f = this.front[k], a = Math.min(hi, Math.max(lo, strength * (this.logs[A + k] - f) - tone[k])), b = Math.min(hi, Math.max(lo, strength * (this.logs[B + k] - f) - tone[k])); re[k] = re[(N - k) % N] = a; im[k] = im[(N - k) % N] = b; }
+      fft.run(im, re); for (let k = 0; k < N; k++) { const g = (k === 0 || k === H ? 1 : k < H ? 2 : 0) / N; re[k] *= g; im[k] *= g; }
+      fft.run(re, im); const ar = [], ai = [], br = [], bi = []; for (let k = 0; k <= H; k++) { const j = (N - k) % N, a = (re[k] + re[j]) / 2, b = (im[k] - im[j]) / 2, c = (im[k] + im[j]) / 2, d = (re[j] - re[k]) / 2, ea = Math.exp(a), eb = Math.exp(c); ar[k] = ea * Math.cos(b); ai[k] = ea * Math.sin(b); br[k] = eb * Math.cos(d); bi[k] = eb * Math.sin(d); }
+      for (let k = 0; k <= H; k++) { re[k] = ar[k] - bi[k]; im[k] = ai[k] + br[k]; if (k && k < H) { re[N - k] = ar[k] + bi[k]; im[N - k] = br[k] - ai[k]; } }
+      fft.run(im, re); for (let k = 0; k < taps; k++) { const w = k < taps - 32 ? 1 : Math.cos((k - taps + 32) / 32 * Math.PI / 2) ** 2; this.fir[i * taps + k] = re[k] / N * w; this.fir[(i + 1) * taps + k] = im[k] / N * w; }
+    } return this;
   }
   // az: degrees, 0 ahead, 90 left. el: degrees, 90 overhead. Blends the four nearest measured directions.
   look(az, el) {
@@ -75,14 +97,15 @@ export function paths(room, me, pos, order = 2) {
 // Impulse response from one speaker to both ears: direct sound plus early echoes, each through the measured ear response.
 export function speakerIR(ears, room, me, s, pos, headSize = 1) {
   const L = new Float32Array(IR_LEN), R = new Float32Array(IR_LEN), aim = aimOf(s, pos, me), { taps } = ears, spread = Math.max(12, s.width / 2);
-  const pole = Math.exp(-2 * Math.PI * 1300 / RATE), echo = room.echo;
+  const pole = Math.exp(-2 * Math.PI * 1300 / RATE), echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), near0 = (REF / r0) ** LAW, tilt = (r0 / REF) ** (1 - LAW);
   for (const p of paths(room, me, pos, echo > 0 ? 2 : 0)) {
     const b = bearing(p, me), direct = !p.hits.length; if (b.r / SPEED * RATE > IR_LEN - taps - 60) continue;
     // angle between where the speaker points and where this path leaves it
     const u = [-b.dx, -b.dy, -b.dz].map((v, i) => (p.flip[i] ? -v : v) / b.r), cos = u[0] * aim[0] + u[1] * aim[1] + u[2] * aim[2];
     const off = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
     let lo = .7 + .3 * (cos + 1) / 2, hi = .06 + .94 * Math.exp(-Math.LN2 * (off / spread) ** 2);
-    const base = REF / Math.max(.35, b.r) * (direct ? 1 : echo); lo *= base; hi *= base;
+    // Loudness falls gently with distance. What really changes is the balance of direct sound to echo, and the treble air soaks up.
+    const base = direct ? near0 : REF / Math.max(.35, b.r) * echo * tilt; lo *= base; hi *= base * 10 ** (-.06 * Math.max(-1.5, Math.min(14, b.r - REF)));
     for (const h of p.hits) { const a = alpha(room, h); lo *= Math.sqrt(1 - (a[0] + a[1]) / 2); hi *= Math.sqrt(1 - (a[1] + a[2]) / 2); }
     if (Math.max(lo, hi) < 1e-3) continue;
     ears.look(b.az, b.el);

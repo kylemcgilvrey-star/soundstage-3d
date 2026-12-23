@@ -26,3 +26,4 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
 ::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:var(--hi);border-radius:5px}
 @media(max-width:1180px){#library{position:absolute;z-index:8;top:52px;bottom:84px;box-shadow:12px 0 30px rgba(0,0,0,.4)}main{grid-template-columns:minmax(0,1fr) 330px}#hint{display:none}#volume{width:80px}footer{grid-template-columns:auto minmax(90px,150px) minmax(60px,1fr) auto auto auto 16px 80px;gap:10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#split{cursor:default;margin-left:auto;font-variant-numeric:tabular-nums}#split i{width:90px;height:5px;border-radius:3px;background:linear-gradient(var(--sky) 0 0) 0/var(--p,0%) 100% no-repeat var(--hi)}

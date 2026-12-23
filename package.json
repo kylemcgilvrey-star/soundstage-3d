@@ -1,7 +1,7 @@
 {
  "name": "soundstage-3d",
  "productName": "Soundstage 3D",
- "version": "1.0.0",
+ "version": "1.1.0",
  "description": "Turn any song into a speaker room you build yourself, heard on headphones.",
  "type": "module",
  "main": "main.cjs",
@@ -21,7 +21,8 @@
   "electron-builder": "^26.18.0",
   "@fontsource-variable/familjen-grotesk": "^5.3.1",
   "@fontsource-variable/figtree": "^5.3.1",
-  "three": "^0.188.0"
+  "three": "^0.188.0",
+  "onnxruntime-node": "1.31.1"
  },
  "build": {
   "appId": "app.soundstage3d",
@@ -37,7 +38,8 @@
    "package.json",
    "renderer/**",
    "build/icon.png",
-   "licenses/**"
+   "licenses/**",
+   "separator/frames.cjs"
   ],
   "extraResources": [
    {
@@ -63,6 +65,36 @@
     {
      "from": "vendor-win/ffmpeg.exe",
      "to": "ffmpeg.exe"
+    },
+    {
+     "from": "separator",
+     "to": "separator"
+    },
+    {
+     "from": "vendor-win/node.exe",
+     "to": "separator/node.exe"
+    },
+    {
+     "from": "vendor/htdemucs.onnx",
+     "to": "separator/htdemucs.onnx"
+    },
+    {
+     "from": "node_modules/onnxruntime-common",
+     "to": "separator/node_modules/onnxruntime-common",
+     "filter": [
+      "package.json",
+      "dist/cjs/**/*.js",
+      "dist/cjs/package.json"
+     ]
+    },
+    {
+     "from": "node_modules/onnxruntime-node",
+     "to": "separator/node_modules/onnxruntime-node",
+     "filter": [
+      "package.json",
+      "dist/*.js",
+      "bin/napi-v6/win32/x64/{onnxruntime.dll,DirectML.dll,onnxruntime_binding.node}"
+     ]
     }
    ]
   },

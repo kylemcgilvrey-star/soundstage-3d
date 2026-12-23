@@ -6,19 +6,16 @@ permissions: { contents: read }
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: npm ci
-      - name: Get FFmpeg and check it is the expected file
+        env: { ONNXRUNTIME_NODE_INSTALL: skip }
+      - name: Get FFmpeg, Node and the separation model, and check they are the expected files
         shell: bash
-        run: |
-          mkdir -p vendor-win
-          curl -sSfL -o ff.gz https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64.gz
-          echo "8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77  ff.gz" | sha256sum -c -
-          gunzip -c ff.gz > vendor-win/ffmpeg.exe
+        run: bash tools/get-parts.sh
       - run: npm test
       - run: npx electron-builder --win nsis --x64 --publish never
       - name: Install it and open it
@@ -27,9 +24,9 @@ jobs:
           npm i --no-save playwright-core@1.63.0
           node test/windows.mjs
       - uses: actions/upload-artifact@v7
-        with: { path: dist/Soundstage-3D-Setup-1.0.0.exe, archive: false, retention-days: 90, if-no-files-found: error }
+        with: { path: dist/Soundstage-3D-Setup-1.1.0.exe, archive: false, retention-days: 90, if-no-files-found: error }
       - uses: actions/upload-artifact@v7
-        with: { name: Soundstage-3D-Setup-zip, path: dist/Soundstage-3D-Setup-1.0.0.exe, compression-level: 0, retention-days: 90 }
+        with: { name: Soundstage-3D-Setup-zip, path: dist/Soundstage-3D-Setup-1.1.0.exe, compression-level: 0, retention-days: 90 }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: screenshots, path: shots/, if-no-files-found: ignore }

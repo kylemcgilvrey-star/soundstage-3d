@@ -1,5 +1,5 @@
 const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, net, globalShortcut, Menu } = require('electron');
-const path = require('node:path'), fs = require('node:fs/promises'), { existsSync } = require('node:fs'), { spawn } = require('node:child_process'), { pathToFileURL } = require('node:url');
+const path = require('node:path'), fs = require('node:fs/promises'), { existsSync } = require('node:fs'), { spawn } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
 const here = __dirname, ui = path.join(here, 'renderer');
 const AUDIO = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff', 'alac', 'ape', 'mka', 'webm', 'mp4', 'm4b', 'wv', 'ac3', 'dts'];
 const isAudio = p => AUDIO.includes(path.extname(p).slice(1).toLowerCase()), SETUP = 'stage3d';
@@ -64,6 +64,36 @@ on('convert', p => new Promise((ok, no) => {
   f.stdout.on('data', d => { out.push(d); if ((size += d.length) > 1.2e9) f.kill(); }); f.stderr.resume();
   f.on('error', no); f.on('close', c => { if (!size || (c && size < 4e5)) return no(new Error('This file could not be read. It may be damaged or copy-protected.')); const b = Buffer.concat(out); ok(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); });
 }));
+
+// ---------- the AI separator
+const frames = require('./separator/frames.cjs'), aiDir = () => app.isPackaged ? path.join(process.resourcesPath, 'separator') : path.join(here, 'separator'), model = () => app.isPackaged ? path.join(aiDir(), 'htdemucs.onnx') : process.env.MODEL || path.join(here, 'vendor', 'htdemucs.onnx');
+let ai = null, aiId = 0, useGpu = process.platform === 'win32'; const waiting = new Map();
+function startAi() {
+  const own = path.join(aiDir(), 'node.exe'), child = spawn(app.isPackaged ? own : process.env.NODE || 'node', [path.join(aiDir(), 'splitter.cjs')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }), me = { child, ready: null };
+  frames.receive(child.stdout, (m, [vocals, bass, drumsL, drumsR]) => { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); clearTimeout(w.t); m.error ? w.no(new Error(m.error)) : w.ok({ on: m.ok, vocals, bass, drumsL, drumsR }); });
+  const gone = () => { if (ai === me) ai = null; for (const [id, w] of waiting) if (w.me === me) { waiting.delete(id); clearTimeout(w.t); w.no(Object.assign(new Error('The separator stopped.'), { died: true })); } };
+  child.on('error', gone); child.on('exit', gone); child.stdin.on('error', () => {});
+  me.ask = (msg, ms, arrays) => new Promise((ok, no) => { const id = ++aiId; waiting.set(id, { ok, no, me, t: setTimeout(() => child.kill(), ms) }); frames.send(child.stdin, { id, ...msg }, arrays); });
+  me.ready = me.ask({ open: model(), gpu: useGpu }, 120000); me.ready.catch(() => {}); return me;
+}
+on('partsReady', () => existsSync(model()));
+let aiQueue = Promise.resolve(), aiRest; on('partsRun', (l, r) => { const job = aiQueue.then(async () => {
+  clearTimeout(aiRest); try { for (;;) { ai ||= startAi(); try { await ai.ready; return await ai.ask({ file: model() }, useGpu ? 90000 : 240000, [l, r]); } catch (e) { if (e.died && useGpu) { useGpu = false; continue; } throw e; } } }
+  finally { aiRest = setTimeout(() => { const a = ai; ai = null; a?.child.kill(); }, 60000); }      // frees the memory once no song needs it
+}); aiQueue = job.catch(() => {}); return job; });
+app.on('will-quit', () => ai?.child.kill());
+
+// Finished separations are kept, so a song is ready at once the next time. The oldest go when the space is used up.
+const KEEP = 3e9, partsDir = () => path.join(app.getPath('userData'), 'parts');
+const partsFile = async p => { if (!isAudio(p)) throw new Error('That is not a music file.'); const st = await fs.stat(p); return path.join(partsDir(), createHash('sha1').update([p, st.size, Math.round(st.mtimeMs), 'htdemucs-1'].join('|')).digest('hex')); };
+const pipe = (args, input) => new Promise((ok, no) => { const f = spawn(ffmpeg(), ['-v', 'error', '-nostdin', '-y', ...args], { windowsHide: true }), out = []; f.stdout.on('data', d => out.push(d)); f.stderr.resume(); f.stdin.on('error', () => {}); f.on('error', no); f.on('close', c => c ? no(new Error('FFmpeg failed.')) : ok(Buffer.concat(out))); f.stdin.end(input); });
+const RAW = ['-f', 'f32le', '-ar', '44100', '-ch_layout', 'quad'];
+on('partsGet', async p => { const f = await partsFile(p); if (!existsSync(f + '.json')) return null; const meta = JSON.parse(await fs.readFile(f + '.json', 'utf8')), b = await pipe(['-i', f + '.flac', '-af', 'volume=2', '-f', 'f32le', '-']); if (b.length !== meta.bytes) return null; const now = new Date(); fs.utimes(f + '.flac', now, now).catch(() => {}); return { meta, data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; });
+on('partsPut', async (p, data, meta) => {
+  const f = await partsFile(p), dir = partsDir(); await fs.mkdir(dir, { recursive: true }); const tmp = f + '.part'; try { await pipe([...RAW, '-i', 'pipe:0', '-af', 'volume=.5', '-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac', tmp], Buffer.from(data)); await fs.rename(tmp, f + '.flac'); } finally { await fs.rm(tmp, { force: true }); }
+  await fs.writeFile(f + '.json', JSON.stringify({ ...meta, bytes: data.byteLength })); const all = []; for (const n of await fs.readdir(dir)) if (/^[0-9a-f]{40}\.flac$/.test(n)) { const st = await fs.stat(path.join(dir, n)); all.push([st.mtimeMs, st.size, path.join(dir, n)]); }
+  let sum = 0; for (const [, size, n] of all.sort((a, b) => b[0] - a[0])) if ((sum += size) > KEEP) { await fs.rm(n.replace(/flac$/, 'json'), { force: true }); await fs.rm(n, { force: true }); }
+});
 
 const FORMATS = { wav: ['WAV', 'wav'], flac: ['FLAC', 'flac'], mp3: ['MP3', 'mp3'] };
 on('askSave', async (name, kind, dir) => { const [label, ext] = kind === 'setup' ? ['Speaker setup', SETUP] : FORMATS[kind]; const r = await dialog.showSaveDialog(win, { defaultPath: path.join(dir || app.getPath(kind === 'setup' ? 'documents' : 'music'), name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 120) + '.' + ext), filters: [{ name: label, extensions: [ext] }] }); return r.canceled ? null : r.filePath; });

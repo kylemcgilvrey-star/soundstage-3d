@@ -1,11 +1,10 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
-import { speakerIR, tailIR, bearing, RATE } from './brir.js';
-import { resolveFeeds } from './feeds.js';
+import { speakerIR, tailIR, bearing, RATE, REF, LAW } from './brir.js';
+import { partsOf } from './feeds.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
 export const BANDS = [[90, 'lowshelf'], [350, 'peaking'], [1200, 'peaking'], [3800, 'peaking'], [9000, 'highshelf']];
-const Q4 = [-5.33, 2.32];      // in dB: two filters with these make one flat, steep 24 dB-per-octave slope
-const rectify = (() => { const c = new Float32Array(4097); for (let i = 0; i < 4097; i++) c[i] = Math.abs(i / 2048 - 1); return c; })();
+const Q8 = [-5.85, -4.43, -.91, 8.17], Q4 = [-5.33, 2.32];      // in dB: two filters with these make one flat, steep 24 dB-per-octave slope
 const softClip = (() => { const c = new Float32Array(8193), f = x => { const a = Math.abs(x); return Math.sign(x) * (a < .85 ? a : .85 + .14 * Math.tanh((a - .85) / .14)); }; for (let i = 0; i < 8193; i++) c[i] = f((i / 4096 - 1) * 2); return c; })();
 
 // Where a moving speaker is at a given moment of the song.
@@ -25,14 +24,14 @@ const moving = s => s.motion && s.motion.kind !== 'still';
 class Speaker {
   constructor(room, id) {
     const c = room.ctx, g = (v = 1) => new GainNode(c, { gain: v }); this.room = room; this.id = id; this.slots = []; this.key = '';
-    this.feeds = Array.from({ length: 7 }, () => g(0)); this.sum = new GainNode(c, { channelCount: 1, channelCountMode: 'explicit' });
+    this.feeds = Array.from({ length: 8 }, () => g(0)); this.sum = new GainNode(c, { channelCount: 1, channelCountMode: 'explicit' });
     this.feeds.forEach((n, i) => { room.split.connect(n, i); n.connect(this.sum); });
     const f = type => new BiquadFilterNode(c, { type }); this.hp = [f('highpass'), f('highpass')]; this.lp = [f('lowpass'), f('lowpass')];
     this.hp[0].Q.value = this.lp[0].Q.value = Q4[0]; this.hp[1].Q.value = this.lp[1].Q.value = Q4[1];
     this.eq = BANDS.map(([fr, type]) => new BiquadFilterNode(c, { type, frequency: fr, Q: type === 'peaking' ? .8 : 0 })); this.voice = new BiquadFilterNode(c, { type: 'peaking', frequency: 2500, Q: .9 });
     this.lag = new DelayNode(c, { maxDelayTime: .1, delayTime: 0 }); this.vol = g(0); this.meter = room.live ? new AnalyserNode(c, { fftSize: 512, smoothingTimeConstant: 0 }) : null;
     this.chain = [this.sum, ...this.hp, ...this.lp, this.voice, ...this.eq, this.lag, this.vol]; this.chain.reduce((a, b) => (a.connect(b), b));
-    this.vol.connect(room.send); if (this.meter) this.vol.connect(this.meter);
+    this.wash = g(1); this.vol.connect(this.wash); this.wash.connect(room.send); if (this.meter) this.vol.connect(this.meter);
   }
   set(s, mix, gain, T) {
     const c = this.room.ctx, to = (p, v) => this.fresh ? p.setTargetAtTime(v, c.currentTime, T) : (p.value = v), nyq = c.sampleRate / 2 - 100;
@@ -54,28 +53,28 @@ class Speaker {
     while (this.slots.length > 1 && this.slots[0].end !== undefined && this.slots[0].end < now - .05) this.drop(this.slots.shift());
   }
   drop(s) { this.vol.disconnect(s.conv); s.conv.disconnect(); s.out.disconnect(); }
-  free() { this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); this.meter?.disconnect(); }
+  free() { this.wash.disconnect(); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); this.meter?.disconnect(); }
 }
 
 export class Room {
   constructor(ctx, ears, { live = false, limiter = true } = {}) {
     Object.assign(this, { ctx, ears, live }); const g = (v = 1, o = {}) => new GainNode(ctx, { gain: v, ...o }), f = (type, frequency, Q = 0) => new BiquadFilterNode(ctx, { type, frequency, Q });
-    this.speakers = new Map(); this.input = g(1, { channelCount: 7, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
-    const seven = { channelCount: 7, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
+    this.speakers = new Map(); this.input = g(1, { channelCount: 8, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
+    const seven = { channelCount: 8, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
     // --- song polish: layer balance, bass, and rebuilt treble
-    const s0 = new ChannelSplitterNode(ctx, { numberOfOutputs: 7 }), m0 = new ChannelMergerNode(ctx, { numberOfInputs: 7 }); this.balance = Array.from({ length: 7 }, () => g());
+    const s0 = new ChannelSplitterNode(ctx, { numberOfOutputs: 8 }), m0 = new ChannelMergerNode(ctx, { numberOfInputs: 8 }); this.balance = Array.from({ length: 8 }, () => g());
     this.input.connect(s0); this.balance.forEach((n, i) => { s0.connect(n, i); n.connect(m0, 0, i); });
     this.bass = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 75, ...seven }); this.presence = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 4200, Q: .7, ...seven });
-    this.split = new ChannelSplitterNode(ctx, { numberOfOutputs: 7 }); m0.connect(this.bass).connect(this.presence).connect(this.split);
-    // Treble rebuild: fold the octave below the cutoff upwards (full-wave rectifying makes even harmonics), keep only what lands above it.
-    this.hxIn = [0, 1].map(() => new BiquadFilterNode(ctx, { type: 'highpass', ...seven })); this.hxOut = [0, 1].map(() => new BiquadFilterNode(ctx, { type: 'highpass', ...seven }));
-    this.hx = new GainNode(ctx, { gain: 0, ...seven }); const fold = new WaveShaperNode(ctx, { curve: rectify, oversample: '4x', ...seven });
+    this.split = new ChannelSplitterNode(ctx, { numberOfOutputs: 8 }); m0.connect(this.bass).connect(this.presence).connect(this.split);
+    // Treble rebuild: copy the band just below the cutoff to just above it by multiplying with a steady tone. Nothing but that
+    // copy survives the filters, so unlike a distortion-based exciter it adds no harshness.
+    const hp = () => new BiquadFilterNode(ctx, { type: 'highpass', ...seven }); this.hxIn = [hp(), hp()]; this.hxOut = [hp(), hp(), hp(), hp()]; this.hx = new GainNode(ctx, { gain: 0, ...seven }); const fold = new GainNode(ctx, { gain: 0, ...seven }); this.hxTone = new OscillatorNode(ctx, { frequency: 5000 }); this.hxTone.connect(fold.gain); this.hxTone.start();
     [this.presence, ...this.hxIn, fold, ...this.hxOut, this.hx, this.split].reduce((a, b) => (a.connect(b), b));
     // --- room
     this.sum = g(); this.send = g(1, { channelCount: 1, channelCountMode: 'explicit' }); this.tails = []; this.tailKey = '';
     // --- original, for comparing
-    const s1 = new ChannelSplitterNode(ctx, { numberOfOutputs: 7 }), m1 = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); this.input.connect(s1);
-    [[0, 0], [0, 1], [1, 0], [2, 1], [3, 0], [4, 1], [5, 0], [6, 1]].forEach(([a, b]) => s1.connect(m1, a, b));
+    const s1 = new ChannelSplitterNode(ctx, { numberOfOutputs: 8 }), m1 = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); this.input.connect(s1);
+    [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [3, 1], [4, 0], [5, 1], [6, 0], [7, 1]].forEach(([a, b]) => s1.connect(m1, a, b));
     this.dry = g(0); this.wet = g(1); this.auto = g(1); m1.connect(this.dry);
     this.sum.connect(this.auto).connect(this.wet);
     // --- headphones and output
@@ -89,12 +88,12 @@ export class Room {
   // Bring the whole graph in line with the setup. Cheap when little has changed.
   update(state, t = 0) {
     this.state = state; const { room, listener: me, speakers, song, phones } = state;
-    const bal = [song.vocals, song.instruments, song.instruments, song.ambience, song.ambience, song.drums, song.drums]; this.balance.forEach((n, i) => this.ramp(n.gain, dB(bal[i])));
+    const bal = [song.vocals, song.bassline || 0, song.drums, song.drums, song.instruments, song.instruments, song.ambience, song.ambience]; this.balance.forEach((n, i) => this.ramp(n.gain, dB(bal[i])));
     this.ramp(this.bass.gain, song.bass); this.ramp(this.presence.gain, song.clarity);
-    const fc = Math.min(18500, song.cutoff || 15000); this.hxIn.forEach(n => this.ramp(n.frequency, fc * .5)); this.hxOut.forEach((n, i) => { this.ramp(n.frequency, fc * .98); n.Q.value = Q4[i]; }); this.ramp(this.hx.gain, song.highs / 100 * 1.6);
+    const fc = Math.min(18500, song.cutoff || 15000), shift = Math.min(6000, fc * .36); this.ramp(this.hxTone.frequency, shift); this.hxIn.forEach((n, i) => { this.ramp(n.frequency, fc - shift); n.Q.value = Q4[i]; }); this.hxOut.forEach((n, i) => { this.ramp(n.frequency, fc * .985); n.Q.value = Q8[i]; }); this.ramp(this.hx.gain, song.highs / 100 * 2.4);
     const seen = new Set(speakers.map(s => s.id)); for (const [id, sp] of this.speakers) if (!seen.has(id)) { sp.free(); this.speakers.delete(id); }
-    const mixes = resolveFeeds(state), solo = speakers.some(s => s.solo), T = .02;
-    for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, mixes.get(s.id), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T); }
+    const solo = speakers.some(s => s.solo), T = .02;
+    for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T); }
     this.tick(t);
     const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo]);
     if (tk !== this.tailKey) { this.tailKey = tk; this.setTail(tailIR(room)); }
@@ -110,7 +109,7 @@ export class Room {
       const p = poseAt(s, t, me, room), key = [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3), s.width, s.autoAim ? 'a' : s.yaw + '/' + s.pitch, base].join(), n = this.speakers.get(s.id);
       if (!n || n.key === key) continue;
       if (this.live && n.next > this.ctx.currentTime && n.slots.length) { this.pending = true; continue; }
-      n.key = key; n.next = this.ctx.currentTime + .09; n.place(speakerIR(this.ears, room, me, s, p, phones.head / 100));
+      n.key = key; n.next = this.ctx.currentTime + .09; const far = (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.place(speakerIR(this.ears, room, me, s, p, phones.head / 100));
     }
   }
   get anyMoving() { return this.state?.speakers.some(moving); }
@@ -144,7 +143,7 @@ const loudness = async buf => {      // roughly how loud it sounds, ignoring dee
 export async function matchLoudness(song, state, ears, headphones) {
   const length = Math.min(4, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0));
   // Headphone settings and song polish are left out: only the room itself should be levelled.
-  const st = { ...state, autoGain: 1, speakers: state.speakers.map(s => ({ ...s, solo: false })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0 } };
+  const st = { ...state, autoGain: 1, speakers: state.speakers.map(s => ({ ...s, solo: false })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0 } };
   const go = compare => render(song, st, ears, headphones, { from, length, compare }).then(loudness);
   const [wet, dry] = await Promise.all([go(false), song.dryLoud || go(true)]); song.dryLoud = dry;
   return wet < 1e-6 ? 1 : Math.min(6, Math.max(.05, dry / wet));
