@@ -27,8 +27,7 @@ jobs:
         timeout-minutes: 8
         shell: pwsh
         run: |
-          Start-Service audiosrv
-          choco install vb-cable -y --no-progress
+          ./test/windows-device.ps1
           node test/windows-live.mjs
       - uses: actions/upload-artifact@v7
         with: { path: dist/Soundstage-3D-Setup-1.2.0.exe, archive: false, retention-days: 90, if-no-files-found: error }
