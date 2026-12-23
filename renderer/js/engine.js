@@ -128,7 +128,7 @@ export class Room {
     for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T); }
     this.tick(t);
     if (this.real) { this.ramp(this.volume.gain, this.live ? (state.volume / 100) ** 2 : 1); this.ramp(this.wet.gain, state.compare ? 0 : 1, .03); this.ramp(this.dry.gain, state.compare ? 1 : 0, .03); this.started = true; return; }
-    const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo]);
+    const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo, room.modes, room.items]);
     if (tk !== this.tailKey) { this.tailKey = tk; this.setTail(tailIR(room)); }
     const hp = phones.fix ? this.headphones?.[phones.model] : null; this.ramp(this.pre.gain, dB(hp ? Math.max(hp.pre, -9) : 0));
     this.corr.forEach((n, i) => { const b = hp?.f?.[i]; if (b) { n.type = b[0]; n.frequency.value = b[1]; n.Q.value = b[3]; } this.ramp(n.gain, b ? b[2] : 0); });

@@ -1,4 +1,4 @@
-import { FFT } from './dsp.js';
+import { FFT } from './dsp.js'; import { solids, blocked, materialAt, route, bounces, soaked } from './furniture.js';
 // The room model: works out what each ear hears from a speaker at a given spot.
 export const SPEED = 343, RATE = 48000, IR_LEN = 4608, REF = 2, LAW = .55;     // REF: distance in metres at which a speaker is at 0 dB
 
@@ -101,17 +101,21 @@ export function paths(room, me, pos, order = 2) {
 
 // Impulse response from one speaker to both ears: direct sound plus early echoes, each through the measured ear response.
 export function speakerIR(ears, room, me, s, pos, headSize = 1) {
-  const L = new Float32Array(IR_LEN), R = new Float32Array(IR_LEN), aim = aimOf(s, pos, me), { taps } = ears, spread = Math.max(12, s.width / 2);
+  const bass = room.echo > 0 && room.modes > 0 ? bassIR(ears, room, me, pos) : null, len = Math.max(IR_LEN, bass?.length || 0), L = new Float32Array(len), R = new Float32Array(len), aim = aimOf(s, pos, me), { taps } = ears, spread = Math.max(12, s.width / 2);
   const pole = Math.exp(-2 * Math.PI * 1300 / RATE), echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), near0 = (REF / r0) ** LAW, tilt = (r0 / REF) ** (1 - LAW);
-  for (const p of paths(room, me, pos, echo > 0 ? 2 : 0)) {
-    const b = bearing(p, me), direct = !p.hits.length; if (b.r / SPEED * RATE > IR_LEN - taps - 60) continue;
+  const { boxes, patches } = solids(room), full = boxes.length + patches.length > 0, all = paths(room, me, pos, echo > 0 ? 2 : 0); if (echo > 0 && boxes.length) for (const q of bounces(boxes, me, pos)) all.push({ ...q.image, hits: ['item'], q });
+  for (const p of all) {
+    const b = bearing(p, me), direct = !p.hits.length, q = p.q; if (b.r / SPEED * RATE > IR_LEN - taps - 60) continue;
     // angle between where the speaker points and where this path leaves it
-    const u = [-b.dx, -b.dy, -b.dz].map((v, i) => (p.flip[i] ? -v : v) / b.r), cos = u[0] * aim[0] + u[1] * aim[1] + u[2] * aim[2];
+    const far = q ? Math.hypot(q.hit.x - pos.x, q.hit.y - pos.y, q.hit.z - pos.z) || 1 : 0, u = q ? [(q.hit.x - pos.x) / far, (q.hit.y - pos.y) / far, (q.hit.z - pos.z) / far] : [-b.dx, -b.dy, -b.dz].map((v, i) => (p.flip[i] ? -v : v) / b.r), cos = u[0] * aim[0] + u[1] * aim[1] + u[2] * aim[2];
     const off = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
     let lo = .7 + .3 * (cos + 1) / 2, hi = .06 + .94 * Math.exp(-Math.LN2 * (off / spread) ** 2);
     // Loudness falls gently with distance. What really changes is the balance of direct sound to echo, and the treble air soaks up.
     const base = direct ? near0 : REF / Math.max(.35, b.r) * echo * tilt; lo *= base; hi *= base * 10 ** (-.06 * Math.max(-1.5, Math.min(14, b.r - REF)));
-    for (const h of p.hits) { const a = alpha(room, h); lo *= Math.sqrt(1 - (a[0] + a[1]) / 2); hi *= Math.sqrt(1 - (a[1] + a[2]) / 2); }
+    // What stands in the way, and what the sound meets where it hits a wall: a window, a rug, a curtain.
+    let by = null; if (q) { lo *= q.lo; hi *= q.hi; const m = blocked(boxes, pos, q.hit, q.box), n = blocked(boxes, q.hit, me, q.box); lo *= m[0] * n[0]; hi *= m[1] * n[1]; }
+    else if (full) { by = route(room, me, p); for (let i = 1; i < by.pts.length; i++) { const m = blocked(boxes, by.pts[i - 1], by.pts[i]); lo *= m[0]; hi *= m[1]; } if (by.sides.length !== p.hits.length) by = null; }
+    if (!q) for (let i = 0; i < p.hits.length; i++) { const a = by ? materialAt(patches, by.sides[i], by.pts[i + 1], alpha(room, by.sides[i])) : alpha(room, p.hits[i]); lo *= Math.sqrt(1 - (a[0] + a[1]) / 2); hi *= Math.sqrt(1 - (a[1] + a[2]) / 2); }
     if (Math.max(lo, hi) < 1e-3) continue;
     ears.look(b.az, b.el);
     for (let ear = 0; ear < 2; ear++) {
@@ -124,12 +128,28 @@ export function speakerIR(ears, room, me, s, pos, headSize = 1) {
       for (let j = 0; j < SINC.n; j++) { const c = SINC.t[row + j], o = i0 + j - 7; for (let k = 0; k < taps; k++) { const q = o + k; if (q >= 0 && q < IR_LEN) out[q] += c * shelf[k]; } }
     }
   }
+  if (bass) for (let i = 0; i < bass.length; i++) { L[i] += bass[i]; R[i] += bass[i]; }
   return [L, R];
+}
+
+// Below about 200 Hz a room rings at its own notes, set by its exact size, and how much you hear of each depends on where you and
+// the speaker are. Following thousands of echoes shows this, and at a low sample rate that is quick. The first echoes are left
+// out, because the response above already has them. Deep notes sound alike in both ears, so one result serves both.
+const SLOW = 1500, UP = RATE / SLOW, LONG = .36, SPREADER = (() => { const half = 6 * UP, k = new Float32Array(2 * half + 1); for (let i = -half; i <= half; i++) { const x = i / UP; k[i + half] = (i ? Math.sin(Math.PI * x) / (Math.PI * x) : 1) * Math.cos(Math.PI * i / (2 * half + 2)) ** 2; } return k; })();
+export function bassIR(ears, room, me, pos) {
+  const { w, d, h } = room, n = Math.round(LONG * SLOW), x = new Float64Array(n + 2), S = 2 * (w * d + w * h + d * h), more = Math.max(0, soaked(room, s => alpha(room, s))[0] / S), R = {}, reach = (LONG - .01) * SPEED, r0 = Math.max(.3, bearing(pos, me).r), amount = REF * room.echo * Math.min(1, room.modes) * (r0 / REF) ** (1 - LAW); for (const s of SURFACES) R[s] = Math.sqrt(1 - Math.min(.999, alpha(room, s)[0] + more));
+  const axis = (size, a, b, neg, posi) => { const list = [], most = Math.ceil(reach / size) + 1; for (let k = -most; k <= most; k++) { const at = k * size + (k & 1 ? -a : a) - b, m = Math.abs(k), far = m >> 1, first = m - far, g = k < 0 ? neg ** first * posi ** far : posi ** first * neg ** far; if (g > .003) list.push([at * at, g, m]); } return list; };
+  const X = axis(w, pos.x, me.x, R.left, R.right), Y = axis(h, pos.y - h / 2, me.y - h / 2, R.floor, R.ceiling), Z = axis(d, pos.z, me.z, R.front, R.back), far2 = reach * reach;
+  for (const [a, ga, ma] of X) for (const [b, gb, mb] of Y) { const ab = a + b, gab = ga * gb; if (ab > far2 || gab < .003) continue; for (const [c, gc, mc] of Z) { const g = gab * gc, r2 = ab + c; if (r2 > far2 || g < .003 || ma + mb + mc <= 2) continue; const r = Math.sqrt(r2), t = r / SPEED * SLOW, i = t | 0, f = t - i, v = g / Math.max(.35, r); x[i] += v * (1 - f); x[i + 1] += v * f; } }
+  // Keep 25 to 170 Hz.
+  const pass = (type, f, q) => { const o = 2 * Math.PI * f / SLOW, cs = Math.cos(o), al = Math.sin(o) / (2 * q), k = type === 'low' ? (1 - cs) / 2 : (1 + cs) / 2, b1 = type === 'low' ? 2 * k : -2 * k, a0 = 1 + al; let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < n; i++) { const v = x[i], y = (k * v + b1 * x1 + k * x2 + 2 * cs * y1 - (1 - al) * y2) / a0; x2 = x1; x1 = v; y2 = y1; y1 = y; x[i] = y; } };
+  pass('high', 25, .7); pass('low', 170, .54); pass('low', 170, 1.31); const lag = Math.round(ears.look(0, 0).d[0]) + 24, out = new Float32Array(n * UP), half = 6 * UP; for (let i = 0; i < n; i++) { const fade = i > n * .8 ? Math.cos((i / n - .8) / .2 * Math.PI / 2) ** 2 : 1, v = x[i] * amount * fade / UP; if (Math.abs(v) < 1e-9) continue; const at = i * UP + lag - half; for (let k = Math.max(0, -at); k < SPREADER.length && at + k < out.length; k++) out[at + k] += v * SPREADER[k]; }
+  return out;
 }
 
 export function reverbTimes(room) {
   const { w, d, h } = room, V = w * d * h, area = { left: d * h, right: d * h, front: w * h, back: w * h, floor: w * d, ceiling: w * d }, S = 2 * (d * h + w * h + w * d);
-  return [0, 1, 2].map(b => { let A = 0; for (const s of SURFACES) A += area[s] * alpha(room, s)[b]; const m = A / S, air = b === 2 ? .008 * 4 * V : 0; return { t: .161 * V / (-S * Math.log(1 - Math.min(.9995, m)) + air), a: m, A: A + air }; });
+  const extra = soaked(room, s => alpha(room, s)); return [0, 1, 2].map(b => { let A = extra[b]; for (const s of SURFACES) A += area[s] * alpha(room, s)[b]; const m = Math.max(.004, A / S), air = b === 2 ? .008 * 4 * V : 0; return { t: .161 * V / (-S * Math.log(1 - Math.min(.9995, m)) + air), a: m, A: A + air }; });
 }
 
 // The long tail after the early echoes, matched to the room's size and surfaces.
@@ -150,7 +170,7 @@ export function tailIR(room) {
         const y = (b === 0 ? z[0] : b === 1 ? z[1] - z[0] : v - z[1]) * env; x[e][i] = y; sum += y * y / 2;
       }
     }
-    const share = [.12, .5, .38][b], g = Math.sqrt(energy * share / sum) * room.echo;
+    const share = [.12 * (1 - .6 * Math.min(1, room.modes || 0)), .5, .38][b], g = Math.sqrt(energy * share / sum) * room.echo;
     for (let i = 0; i < n; i++) { const s = i / RATE, f = s < on ? 0 : s > full ? 1 : (s - on) / (full - on), q = Math.sqrt(f) * g; L[i] += x[0][i] * q; R[i] += x[1][i] * q; }
   });
   return [L, R];

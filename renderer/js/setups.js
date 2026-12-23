@@ -1,4 +1,4 @@
-import { dealParts } from './feeds.js';
+import { dealParts } from './feeds.js'; import { item, settle, seatOn } from './furniture.js';
 // Speaker models, room looks and ready-made layouts.
 export const TYPES = {
   monitor: { name: 'Studio monitor', hp: 38, lp: 20000, width: 110, tone: [2500, 0], size: [.24, .38, .3] },
@@ -26,6 +26,15 @@ export const ROOMS = {
   hall: { name: 'Concert hall', w: 18, d: 26, h: 11, left: 'wood', right: 'wood', front: 'wood', back: 'seats', floor: 'seats', ceiling: 'plaster', echo: .9 },
   garage: { name: 'Concrete garage', w: 6, d: 7, h: 2.7, left: 'concrete', right: 'concrete', front: 'concrete', back: 'plaster', floor: 'concrete', ceiling: 'plaster', echo: .4 },
   open: { name: 'Open air', w: 14, d: 14, h: 6, left: 'open', right: 'open', front: 'open', back: 'open', floor: 'carpet', ceiling: 'open', echo: 1 },
+};
+// Furnished rooms to start from. Each is [size and surfaces, furniture as [kind, x, z, turned by, changes], which seat is yours].
+const furnish = (name, shell, list, seat) => ({ name, make: () => { const room = { ...shell, echo: 1, modes: 1, mine: true, items: [] }; room.items = list.map(([k, x, z, yaw = 0, o = {}]) => settle(item(k, x, z, yaw, o), room)); return { room, seat: seatOn(room.items[seat]) }; } });
+const home = { left: 'plaster', right: 'plaster', front: 'plaster', back: 'plaster', floor: 'wood', ceiling: 'plaster' };
+export const FURNISHED = {
+  lounge: furnish('Living room', { w: 5.2, d: 6.1, h: 2.6, ...home }, [['couch', 0, 1.3, 180], ['rug', 0, -.2], ['coffee', 0, .1], ['tvstand', 0, -2.75], ['armchair', -1.9, .3, 115], ['bookshelf', 2.3, 2.4, -90], ['window', -2.6, .4], ['curtains', -2.6, .4, 0, { w: 2.2 }], ['doorway', 2.6, -1.6], ['plant', 2.1, -2.5], ['picture', 0, 3.05]], 0),
+  gaming: furnish('Gaming room', { w: 3.4, d: 4, h: 2.45, ...home, floor: 'carpet' }, [['gaming', 0, -.55, 180], ['desk', 0, -1.4], ['bed', 1, 1, 180, { w: 1.2, d: 2 }], ['bookshelf', -1.5, 1.2, 90], ['panel', -1.7, -.7], ['panel', 1.7, -.7], ['window', -.6, 2], ['door', 1.2, -2]], 0),
+  bedroom: furnish('Bedroom', { w: 3.8, d: 4.3, h: 2.5, ...home, floor: 'carpet' }, [['bed', 0, 1, 180], ['cabinet', -1.5, -1.8], ['walltv', .5, -2.1], ['window', 1.9, .2], ['curtains', 1.9, .2], ['door', -1.9, -.8], ['rug', 0, -.7]], 0),
+  theatre: furnish('Home theatre', { w: 4.6, d: 6.4, h: 2.6, ...home, floor: 'carpet', ceiling: 'tile' }, [['recliner', 0, .9, 180], ['recliner', -1.05, .9, 180], ['recliner', 1.05, .9, 180], ['walltv', 0, -3.2, 0, { w: 2.6, h: 1.46, y: .7 }], ['panel', -2.3, -.9, 0, { w: 1.2 }], ['panel', 2.3, -.9, 0, { w: 1.2 }], ['trap', -2, -2.9], ['trap', 2, -2.9], ['curtains', 0, 3.2, 0, { w: 4.4 }], ['door', 2.3, 2.3]], 0),
 };
 export const SURFACE_LABEL = { left: 'Left wall', right: 'Right wall', front: 'Front wall', back: 'Back wall', floor: 'Floor', ceiling: 'Ceiling' };
 // az: degrees clockwise from straight ahead. y is height.
