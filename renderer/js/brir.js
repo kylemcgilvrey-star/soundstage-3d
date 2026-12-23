@@ -8,6 +8,11 @@ export class Ears {
     Object.assign(this, { nEl, nAz, taps });
     this.delay = new Float32Array(buf, 16, nEl * nAz * 2);
     this.fir = new Float32Array(buf, 16 + nEl * nAz * 8, nEl * nAz * 2 * taps);
+    // The time between the ears follows the angle closely. A few measured directions are wrong by a third of a millisecond,
+    // which made speakers jump sideways, so any that stray far from the curve are put back on it.
+    const at = [], d = this.delay = this.delay.slice(); for (let e = 0; e < nEl; e++) for (let a = 0; a < nAz; a++) { const x = Math.asin(Math.sin(a / nAz * 2 * Math.PI) * Math.cos((e / (nEl - 1) - .5) * Math.PI)), i = (e * nAz + a) * 2; at.push([i, x + Math.sin(x), d[i + 1] - d[i]]); }
+    const k = at.filter(v => Math.abs(v[1]) > .5).map(v => v[2] / v[1]).sort((a, b) => a - b), size = k[k.length >> 1];
+    for (const [i, x, got] of at) if (Math.abs(got - size * x) > 110e-6 * RATE) { const mid = (d[i] + d[i + 1]) / 2; d[i] = mid - size * x / 2; d[i + 1] = mid + size * x / 2; }
     this.raw = this.fir; this.rawDelay = this.delay;
     this.tmp = [new Float32Array(taps), new Float32Array(taps)]; this.d = [0, 0];
   }
