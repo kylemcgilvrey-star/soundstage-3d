@@ -5,7 +5,8 @@
 //   vocals          a larger model that only finds voices, and does that much better
 const os = require('node:os'), ort = require('onnxruntime-node'), frames = require('./frames.cjs'), pic = require('./roformer.cjs');
 const SIZE = 343980, models = new Map(), PART = { drums: 0, bass: 1 };
-const create = (file, on) => ort.InferenceSession.create(file, on === 'dml' ? { executionProviders: ['dml', 'cpu'], enableMemPattern: false, executionMode: 'sequential' } : { executionProviders: ['cpu'], intraOpNumThreads: Math.max(2, Math.min(12, Math.ceil(os.cpus().length * .6))) });
+const create = (file, on) => ort.InferenceSession.create(file, on === 'dml' ? { executionProviders: ['dml', 'cpu'], enableMemPattern: false, executionMode: 'sequential' } : { executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false, intraOpNumThreads: Math.max(2, Math.min(12, Math.ceil(os.cpus().length * .6))) });
+// Without its memory pool the runtime is just as fast on the processor, and needs a few GB instead of 13.
 async function open(m, on) { const s = await create(m.file, on); await m.session?.release?.(); m.session = s; m.on = on; }
 async function ready(name, file, gpu) {
   let m = models.get(name); if (!m) { m = { name, file, runs: 0 }; if (gpu) await open(m, 'dml').catch(() => open(m, 'cpu')); else await open(m, 'cpu'); models.set(name, m); } return m;
