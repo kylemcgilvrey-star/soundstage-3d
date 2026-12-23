@@ -22,6 +22,12 @@ It opens at once with a quick split, then an AI model (HTDemucs, run on the grap
 
 "Live PC sound" picks up whatever other programs play (Windows' process loopback, leaving this app's own sound out), splits it as it arrives in `live.js`, and plays it through the room. "7.1 receiver" sends the room to 8 or 6 real channels in Windows order: front left, front right, centre, subwoofer, rear left, rear right, side left, side right. The capture itself is stereo. `test/windows-live.mjs` checks all of this on a virtual 7.1 device.
 
+## 7.1 from games, and hearing only the processed sound
+
+`surround/surround.cpp` is a small Windows helper. While "7.1 games" or "Live PC sound" is on, the Windows default output is VB-CABLE, a silent virtual device (set to 7.1 for games, stereo for live), the helper records it, and the app plays the result on the real headphones. The earlier output and format are put back on stop, on exit, or at the next start after a crash. `renderer/js/game.js` evens out the two sound clocks and spreads stereo sources. `test/fake-surround.mjs` stands in for the helper on Linux; `test/windows-game.mjs` checks the real thing.
+
+VB-CABLE is made by VB-Audio (vb-cable.com) and is donationware. It is included unchanged and only installed when asked for.
+
 ## Credits
 
 Song separation: HTDemucs by Meta (MIT), converted by StemSplitio, run with ONNX Runtime (MIT) and DirectML. Ear measurements: TH Köln (Neumann KU 100, CC BY-SA 3.0), MIT Media Lab (KEMAR), IRCAM (LISTEN). They were equalised and resampled for this app. Headphone corrections: AutoEq (MIT). Also three.js, music-metadata, Electron and FFmpeg (GPLv3). Licences are in `licenses/`.

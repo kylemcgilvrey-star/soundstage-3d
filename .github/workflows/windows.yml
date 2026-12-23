@@ -1,6 +1,6 @@
 name: Windows installer
 on:
-  push: { branches: [main, game-surround] }
+  push: { branches: [main] }
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
