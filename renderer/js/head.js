@@ -42,11 +42,20 @@ export class HeadFollower {
   }
 }
 
+// Every camera, real ones first. Phone and virtual cameras often show an empty picture until their own program runs.
+const VIRTUAL = /iriun|droidcam|epoccam|camo|ivcam|virtual|obs|manycam|xsplit|splitcam|snap camera|ndi/i;
+export const cameras = async () => { const all = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'videoinput' && d.deviceId), late = d => +VIRTUAL.test(d.label); return all.sort((a, b) => late(a) - late(b)); };
+const REASONS = { NotFoundError: 'No camera was found. Connect one and try again.', NotAllowedError: 'Windows is not letting apps use the camera. Allow “desktop apps” in the camera privacy settings, then try again.', NotReadableError: 'The camera is busy. Close the other program that is using it, then try again.' };
+// Opens the camera you picked, and only that one. With none picked, or if it is unplugged, the first one that opens.
+// Asks for the camera with "exact": with "ideal" the browser may hand over a different one.
+async function openStream(deviceId) {
+  const list = await cameras(), mine = list.find(d => d.deviceId === deviceId), ask = id => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, ...(id ? { deviceId: { exact: id } } : {}) } }); let err;
+  for (const d of mine ? [mine] : list.length ? list : [{}]) try { return await ask(d.deviceId); } catch (e) { err ||= e; if (e.name === 'NotAllowedError') break; }
+  throw Object.assign(new Error((mine ? mine.label + ': ' : '') + (REASONS[err.name] || 'The camera could not be opened. ' + err.message)), { privacy: err.name === 'NotAllowedError' });
+}
 // Opens the camera and calls onPose about 30 times a second. Rejects with a message meant for people.
 export async function openCamera(deviceId, onPose, onEnd) {
-  let stream; const base = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: deviceId ? { ...base, deviceId: { ideal: deviceId } } : base }); }
-  catch (e) { throw Object.assign(new Error({ NotFoundError: 'No camera was found. Connect one and try again.', NotAllowedError: 'Windows is not letting apps use the camera. Allow “desktop apps” in the camera privacy settings, then try again.', NotReadableError: 'The camera is busy. Close the other program that is using it, then try again.' }[e.name] || 'The camera could not be opened: ' + e.message), { privacy: e.name === 'NotAllowedError' }); }
+  const stream = await openStream(deviceId);
   const track = stream.getVideoTracks()[0], worker = new Worker(new URL('./head-worker.js', import.meta.url)); let open = true;
   const close = () => { open = false; worker.terminate(); track.onended = null; stream.getTracks().forEach(t => t.stop()); };
   try {

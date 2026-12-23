@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.6.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.7.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -36,7 +36,11 @@ Set the exact size in feet or metres, choose what each surface is made of, and a
 
 ## Head tracking
 
-`head-worker.js` finds the face in the camera picture with MediaPipe's face landmarker, on this PC only, and `head.js` turns that into how far the head is turned from its resting position. While it is on, `engine.js` splits each speaker into its straight sound, redone for every camera picture, and its echoes, which follow a little later. The window is blocked from going online, which also stops MediaPipe from reporting usage. `test/app-head.mjs` plays a drawn head turning by known angles as the camera. Headphones only.
+`head-worker.js` finds the face in the camera picture with MediaPipe's face landmarker, on this PC only, and `head.js` turns that into how far the head is turned from its resting position. While it is on, `engine.js` splits each speaker into its straight sound, redone for every camera picture, and its echoes, which follow a little later. The window is blocked from going online, which also stops MediaPipe from reporting usage. `test/app-head.mjs` plays a drawn head turning by known angles as the camera. Headphones only. The camera is opened by its exact id: a mere preference let the browser hand over another one, such as a phone camera app's empty picture. `test/app-camera.mjs` checks that, and that a speaker moves from ear to ear as the head turns in live mode.
+
+## The picture and the explanations
+
+`scene.js` draws the room, `textures.js` makes its materials in code, and `picture.js` adds soft shading and film-like colour. Graphics on Automatic drops to Light by itself on a slow PC. `help.js` holds what every setting does; `test/app-explain.mjs` fails if a setting has no explanation.
 
 ## Live PC sound and receivers
 
