@@ -99,7 +99,7 @@ on('gameOn', async (wide = true) => {      // wide: 7.1 for games. Otherwise pla
         if (!going) { head = Buffer.concat([head, b]); const i = head.indexOf(10); if (i < 0) return; going = true; clearTimeout(late); const f = JSON.parse(head.subarray(0, i)); step.size = f.channels * 4; b = head.subarray(i + 1); ok(f); }
         if (rest.length) b = Buffer.concat([rest, b]); const whole = b.length - b.length % step.size; rest = Buffer.from(b.subarray(whole)); if (whole) port1.postMessage(new Uint8Array(b.subarray(0, whole)));      // a fresh copy each time
       });
-      child.stderr.on('data', b => { for (const l of String(b).split(/\r?\n/)) if (l.startsWith('{')) port1.postMessage(JSON.parse(l).volume); else if (l.trim()) said = l.trim(); });
+      let part = ''; child.stderr.on('data', b => { const all = (part + b).split(/\r?\n/); part = all.pop(); for (const l of all) { const v = l.match(/^\{"volume":([\d.]+)\}$/); if (v) port1.postMessage(+v[1]); else if (l.trim()) said = l.trim(); } });
       child.on('error', no); child.on('exit', () => { clearTimeout(late); no(new Error(said || 'The virtual device could not be opened.')); if (game === me) { stopGame(); win?.webContents.send('game-end', said); } });
     });
     child.stdin.on('error', () => {}); game = me; win.webContents.postMessage('game-sound', null, [port2]); return { format, device: now };
