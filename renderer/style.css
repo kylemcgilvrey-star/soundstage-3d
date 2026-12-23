@@ -29,3 +29,4 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
 #split{cursor:default;margin-left:auto;font-variant-numeric:tabular-nums}#split i{width:90px;height:5px;border-radius:3px;background:linear-gradient(var(--sky) 0 0) 0/var(--p,0%) 100% no-repeat var(--hi)}
 header .seg button{white-space:nowrap}.steps{margin:0;padding-left:20px;display:grid;gap:7px;color:var(--soft)}body.live #prev,body.live #next,body.live #loop{visibility:hidden}body.live #wave{cursor:default}
 @media(max-width:1330px){header .logo{display:none}}@media(max-width:1180px){header .inline{font-size:0;gap:0}header .inline select{font-size:14px;max-width:150px}header #openSetup{display:none}header .seg button{padding:0 8px}}
+.btns.pairs{display:grid;grid-template-columns:1fr 1fr}.btns.pairs .main{grid-column:1/-1}
