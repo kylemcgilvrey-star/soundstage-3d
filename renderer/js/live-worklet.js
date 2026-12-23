@@ -1,4 +1,5 @@
 import { LiveSplit, Limiter } from './live.js';
+import { Waiting, GameMix } from './game.js';
 const quiet = new Float32Array(128);
 registerProcessor('live-split', class extends AudioWorkletProcessor {
   constructor({ processorOptions: o }) { super(); this.split = new LiveSplit(o.size, sampleRate); this.port.onmessage = () => { this.done = true; }; }
@@ -7,4 +8,17 @@ registerProcessor('live-split', class extends AudioWorkletProcessor {
 registerProcessor('limiter', class extends AudioWorkletProcessor {
   constructor({ processorOptions: o }) { super(); this.limit = new Limiter(o.channels, sampleRate); }
   process([i], [o]) { this.limit.push(i, o, 128); return true; }
+});
+registerProcessor('game-in', class extends AudioWorkletProcessor {
+  constructor({ processorOptions: o }) {
+    super(); this.wait = new Waiting(sampleRate); this.mix = new GameMix(o.size, sampleRate); this.mix.spread = o.spread; this.n = 0;
+    this.port.onmessage = ({ data: d }) => {
+      if (d.format) this.wait.format(d.format); if ('spread' in d) this.mix.spread = d.spread; if ('volume' in d) this.mix.volume = d.volume; if (d.stop) { this.done = true; this.pipe?.close(); }
+      if (d.pipe) { this.pipe = d.pipe; d.pipe.onmessage = ({ data: b }) => { if (typeof b === 'number') this.mix.volume = b; else this.wait.put(new Float32Array(b.buffer, b.byteOffset, b.byteLength >> 2)); }; d.pipe.start?.(); }
+    };
+  }
+  process(_, [o]) {
+    this.wait.take(o, 128); this.mix.run(o, 128);
+    if (++this.n % 20 === 0) this.port.postMessage({ levels: this.mix.levels(), kind: this.mix.kind, spread: this.mix.surround > .5, delay: this.wait.delay, slips: this.wait.slips }); return !this.done;
+  }
 });

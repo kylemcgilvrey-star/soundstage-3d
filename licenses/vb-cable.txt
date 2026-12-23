@@ -1,0 +1,7 @@
+VB-CABLE Virtual Audio Device
+Made by VB-Audio Software (Vincent Burel). https://vb-audio.com/Cable/
+
+VB-CABLE is donationware. It is free to use with all its functions, and its maker asks you to pay what you like if you find it
+useful. It is included unchanged and is only installed if you ask for it, from the 7.1 games mode. To remove it, open Windows
+Settings, Apps, and uninstall VB-CABLE, or run its setup program again as administrator and choose Remove Driver.
+Its full licence is in resources/surround/vbcable/readme.txt.

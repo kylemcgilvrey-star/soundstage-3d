@@ -34,6 +34,10 @@ export function panTo(az, el, channels, swap = false) {
 }
 const LFE = dB(-10);      // receivers play this channel 10 dB louder than the rest
 
+// What each of the eight parts adds to the left and right of the original, for comparing. A song's parts simply add back up;
+// a game's channels are folded down the way Windows and televisions do it.
+const FOLD = [[1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], [1, 0, 0, 1, .707, .707, 0, 0, .707, 0, 0, .707, .707, 0, 0, .707]];
+
 const moving = s => s.motion && s.motion.kind !== 'still';
 
 class Speaker {
@@ -92,7 +96,7 @@ export class Room {
     this.sum = g(); this.send = g(1, { channelCount: 1, channelCountMode: 'explicit' }); this.tails = []; this.tailKey = '';
     // --- original, for comparing
     const s1 = new ChannelSplitterNode(ctx, { numberOfOutputs: 8 }), m1 = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); this.input.connect(s1);
-    [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [3, 1], [4, 0], [5, 1], [6, 0], [7, 1]].forEach(([a, b]) => s1.connect(m1, a, b));
+    this.fold = Array.from({ length: 16 }, (_, i) => { const n = g(0); s1.connect(n, i >> 1); n.connect(m1, 0, i & 1); return n; });
     this.dry = g(0); this.wet = g(1); this.auto = g(1); m1.connect(this.dry);
     if (!real) this.sum.connect(this.auto).connect(this.wet);
     if (real) return this.realOut(m1, live, limiter);
@@ -115,7 +119,8 @@ export class Room {
   // Bring the whole graph in line with the setup. Cheap when little has changed.
   update(state, t = 0) {
     this.state = state; const { room, listener: me, speakers, song, phones } = state;
-    const bal = [song.vocals, song.bassline || 0, song.drums, song.drums, song.instruments, song.instruments, song.ambience, song.ambience]; this.balance.forEach((n, i) => this.ramp(n.gain, dB(bal[i])));
+    const { vocals: v, bassline: b = 0, drums: d, instruments: i, ambience: a } = song, bal = state.channels ? [i, i, v, b + 10, a, a, d, d] : [v, b, d, d, i, i, a, a];      // the rumble channel is recorded 10 dB low on purpose
+    const fold = FOLD[state.channels ? 1 : 0]; if (this.folded !== fold) { this.folded = fold; this.fold.forEach((n, k) => { n.gain.value = fold[k]; }); } this.balance.forEach((n, i) => this.ramp(n.gain, dB(bal[i])));
     this.ramp(this.bass.gain, song.bass); this.ramp(this.presence.gain, song.clarity);
     const fc = Math.min(18500, song.cutoff || 15000), shift = Math.min(6000, fc * .36); this.ramp(this.hxTone.frequency, shift); this.hxIn.forEach((n, i) => { this.ramp(n.frequency, fc - shift); n.Q.value = Q4[i]; }); this.hxOut.forEach((n, i) => { this.ramp(n.frequency, fc * .985); n.Q.value = Q8[i]; }); this.ramp(this.hx.gain, song.highs / 100 * 2.4);
     const seen = new Set(speakers.map(s => s.id)); for (const [id, sp] of this.speakers) if (!seen.has(id)) { sp.free(); this.speakers.delete(id); }

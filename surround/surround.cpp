@@ -4,6 +4,8 @@
 //   set71 <id>                7.1 at 48 kHz, reported to games
 //   format <id> <ch> <mask> <bits> <rate>   puts an earlier format back
 //   volume <id> <0 to 1>      the device's own Windows volume
+//   roles                     the default outputs and microphones, as JSON
+//   role <id> <0, 1 or 2>     gives a device one of those roles back
 //   default <id>              makes it the Windows default
 //   capture <id>              a JSON line, then 32-bit float samples until stdin closes; the device's volume goes to stderr
 //   tone <id>                 a short sound from each channel in turn, played the way a game would
@@ -84,6 +86,9 @@ static int setFormat(PCWSTR id, int channels, DWORD mask, int bits, int rate) {
 }
 static int setDefault(PCWSTR id) { IPolicyConfig *p = policy(); if (!p) return fail("Opening the Windows sound settings", E_FAIL); HRESULT hr = p->SetDefaultEndpoint(id, eConsole); if (SUCCEEDED(hr)) hr = p->SetDefaultEndpoint(id, eMultimedia); return FAILED(hr) ? fail("Changing the Windows output", hr) : 0; }
 
+static int roles() { IMMDeviceEnumerator *e = devices(); if (!e) return fail("Finding sound devices", E_FAIL); printf("["); bool first = true; for (int flow = 0; flow < 2; flow++) for (int role = 0; role < 3; role++) { IMMDevice *d = nullptr; LPWSTR id = nullptr; if (FAILED(e->GetDefaultAudioEndpoint((EDataFlow)flow, (ERole)role, &d))) continue; if (SUCCEEDED(d->GetId(&id))) { printf("%s{\"flow\":%d,\"role\":%d,\"id\":%s}", first ? "" : ",", flow, role, json(utf8(id)).c_str()); first = false; CoTaskMemFree(id); } d->Release(); } printf("]\n"); return 0; }
+static int setRole(PCWSTR id, int role) { IPolicyConfig *p = policy(); if (!p) return fail("Opening the Windows sound settings", E_FAIL); HRESULT hr = p->SetDefaultEndpoint(id, (ERole)role); return FAILED(hr) ? fail("Changing the Windows output", hr) : 0; }
+
 static DWORD WINAPI watch(void *) { char b[64]; while (_read(0, b, sizeof b) > 0) {} ExitProcess(0); }
 static IAudioClient *client(PCWSTR id, HRESULT &hr) { IMMDeviceEnumerator *e = devices(); IMMDevice *d = nullptr; IAudioClient *c = nullptr; if (!e) { hr = E_FAIL; return nullptr; } hr = e->GetDevice(id, &d); if (SUCCEEDED(hr)) { hr = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void **)&c); d->Release(); } return c; }
 
@@ -117,7 +122,7 @@ static int install(PCWSTR file) { SHELLEXECUTEINFOW x = {}; x.cbSize = sizeof x;
 
 int main() {
   int n = 0; wchar_t **a = CommandLineToArgvW(GetCommandLineW(), &n); CoInitializeEx(nullptr, COINIT_MULTITHREADED); std::wstring what = n > 1 ? a[1] : L"";
-  if (what == L"list") return list(); if (n > 2 && what == L"set71") return setFormat(a[2], 8, MASK71, 24, 48000); if (n > 6 && what == L"format") return setFormat(a[2], _wtoi(a[3]), wcstoul(a[4], nullptr, 10), _wtoi(a[5]), _wtoi(a[6]));
+  if (what == L"list") return list(); if (what == L"roles") return roles(); if (n > 3 && what == L"role") return setRole(a[2], _wtoi(a[3])); if (n > 2 && what == L"set71") return setFormat(a[2], 8, MASK71, 24, 48000); if (n > 6 && what == L"format") return setFormat(a[2], _wtoi(a[3]), wcstoul(a[4], nullptr, 10), _wtoi(a[5]), _wtoi(a[6]));
   if (n > 3 && what == L"volume") return setVolume(a[2], (float)_wtof(a[3])); if (n > 2 && what == L"default") return setDefault(a[2]); if (n > 2 && what == L"capture") return capture(a[2]); if (n > 2 && what == L"tone") return tone(a[2]); if (n > 2 && what == L"install") return install(a[2]);
   fprintf(stderr, "Unknown request.\n"); return 2;
 }

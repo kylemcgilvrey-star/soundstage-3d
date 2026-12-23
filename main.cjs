@@ -1,5 +1,5 @@
-const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, net, globalShortcut, Menu } = require('electron');
-const os = require('node:os'), path = require('node:path'), fs = require('node:fs/promises'), { existsSync } = require('node:fs'), { spawn } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
+const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, net, globalShortcut, Menu, MessageChannelMain } = require('electron');
+const os = require('node:os'), path = require('node:path'), fs = require('node:fs/promises'), { existsSync, readFileSync, rmSync } = require('node:fs'), { spawn, execFile, execFileSync } = require('node:child_process'), { pathToFileURL } = require('node:url'), { createHash } = require('node:crypto');
 const here = __dirname, ui = path.join(here, 'renderer');
 const AUDIO = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff', 'alac', 'ape', 'mka', 'webm', 'mp4', 'm4b', 'wv', 'ac3', 'dts'];
 const isAudio = p => AUDIO.includes(path.extname(p).slice(1).toLowerCase()), SETUP = 'stage3d';
@@ -11,6 +11,7 @@ app.on('second-instance', (_, argv) => { if (!win) return; if (win.isMinimized()
 const openable = p => !p.startsWith('-') && (isAudio(p) || p.toLowerCase().endsWith('.' + SETUP)) && existsSync(p);
 
 app.whenReady().then(() => {
+  putBack();      // only does something if the app was cut off while it had changed the Windows sound settings
   protocol.handle('app', req => {
     const file = path.normalize(path.join(ui, decodeURIComponent(new URL(req.url).pathname)));
     return file.startsWith(ui + path.sep) ? net.fetch(pathToFileURL(file).toString()) : new Response('', { status: 403 });
@@ -67,6 +68,51 @@ on('convert', p => new Promise((ok, no) => {
   f.stdout.on('data', d => { out.push(d); if ((size += d.length) > 1.2e9) f.kill(); }); f.stderr.resume();
   f.on('error', no); f.on('close', c => { if (!size || (c && size < 4e5)) return no(new Error('This file could not be read. It may be damaged or copy-protected.')); const b = Buffer.concat(out); ok(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); });
 }));
+
+// ---------- 7.1 from games
+// Games only send 7.1 when Windows says its default output has 7.1 speakers. So while this is on, the default is a virtual
+// 7.1 device, the app records everything sent to it, and plays the result on the real headphones. All of it is put back after.
+const gameDir = () => path.join(process.resourcesPath || '', 'surround'), helper = () => process.env.SURROUND || path.join(gameDir(), 'surround.exe'), cableSetup = () => path.join(gameDir(), 'vbcable', 'VBCABLE_Setup_x64.exe'), noteFile = () => path.join(app.getPath('userData'), 'windows-sound.json');
+const ask = (...a) => new Promise((ok, no) => execFile(helper(), a, { windowsHide: true, timeout: 200000 }, (e, out, err) => e ? no(new Error(String(err).trim() || 'The Windows sound helper did not run.')) : ok(out))), askNow = (...a) => String(execFileSync(helper(), a, { windowsHide: true, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }));
+const lines = t => t.split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l)), virtual = list => list.find(d => /^CABLE Input/i.test(d.name)) || list.find(d => /VB-Audio Virtual Cable/i.test(d.name) && !/16 ?ch/i.test(d.name)) || null;
+let game = null;
+function putBack() {
+  if (!existsSync(noteFile())) return; try {
+    const n = JSON.parse(readFileSync(noteFile(), 'utf8')), list = lines(askNow('list')), now = list.find(d => d.usual);
+    if (now?.id === n.device && list.some(d => d.id === n.was)) askNow('default', n.was); if (n.format && n.format.channels !== 8 && list.some(d => d.id === n.device)) askNow('format', n.device, ...[n.format.channels, n.format.mask, n.format.bits, n.format.rate].map(String));
+  } catch (e) { console.warn('sound settings', e.message); } rmSync(noteFile(), { force: true });
+}
+const gameStatus = async () => { if (!existsSync(helper())) return { supported: false }; const list = lines(await ask('list')); return { supported: true, device: virtual(list), usual: list.find(d => d.usual)?.name || '', canInstall: existsSync(cableSetup()), on: !!game }; };
+const stopGame = () => { const g = game; game = null; if (g) { g.port.close(); g.child.stdin.end(); setTimeout(() => g.child.kill(), 1500).unref(); } putBack(); };
+on('gameStatus', gameStatus);
+on('gameOn', async () => {
+  if (game) stopGame(); const list = lines(await ask('list')), d = virtual(list), was = list.find(x => x.usual); if (!d) throw new Error('The virtual 7.1 device is not installed yet.');
+  await fs.writeFile(noteFile(), JSON.stringify({ device: d.id, was: was && was.id !== d.id ? was.id : null, format: { channels: d.channels, mask: d.mask, bits: d.bits, rate: d.rate } }));
+  try {
+    await ask('set71', d.id); await ask('volume', d.id, '1'); await ask('default', d.id); const now = virtual(lines(await ask('list')));
+    const child = spawn(helper(), ['capture', d.id], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), { port1, port2 } = new MessageChannelMain(), me = { child, port: port1 }; let said = '';
+    const format = await new Promise((ok, no) => {
+      let head = Buffer.alloc(0), going = false, rest = Buffer.alloc(0); const step = { size: 0 }, late = setTimeout(() => no(new Error('The virtual device did not answer.')), 8000);
+      child.stdout.on('data', b => {
+        if (!going) { head = Buffer.concat([head, b]); const i = head.indexOf(10); if (i < 0) return; going = true; clearTimeout(late); const f = JSON.parse(head.subarray(0, i)); step.size = f.channels * 4; b = head.subarray(i + 1); ok(f); }
+        if (rest.length) b = Buffer.concat([rest, b]); const whole = b.length - b.length % step.size; rest = Buffer.from(b.subarray(whole)); if (whole) port1.postMessage(new Uint8Array(b.subarray(0, whole)));      // a fresh copy each time
+      });
+      child.stderr.on('data', b => { for (const l of String(b).split(/\r?\n/)) if (l.startsWith('{')) port1.postMessage(JSON.parse(l).volume); else if (l.trim()) said = l.trim(); });
+      child.on('error', no); child.on('exit', () => { clearTimeout(late); no(new Error(said || 'The virtual device could not be opened.')); if (game === me) { stopGame(); win?.webContents.send('game-end', said); } });
+    });
+    child.stdin.on('error', () => {}); game = me; win.webContents.postMessage('game-sound', null, [port2]); return { format, device: now };
+  } catch (e) { stopGame(); throw e; }
+});
+on('gameOff', () => stopGame());
+on('gameTone', async () => { const d = virtual(lines(await ask('list'))); if (d) await ask('tone', d.id); });
+// Adding a sound device makes Windows switch to it, for speakers and microphone alike. That is undone straight away.
+on('gameInstall', async () => {
+  if (!existsSync(cableSetup())) { await shell.openExternal('https://vb-audio.com/Cable/'); return { opened: true }; } const before = JSON.parse(await ask('roles')); await ask('install', cableSetup());
+  let d = null; for (let i = 0; i < 25 && !d; i++) { await new Promise(r => setTimeout(r, 800)); d = virtual(lines(await ask('list'))); } await new Promise(r => setTimeout(r, 1500));
+  const after = JSON.parse(await ask('roles')); for (const r of before) if (after.find(x => x.flow === r.flow && x.role === r.role)?.id !== r.id) await ask('role', r.id, String(r.role)).catch(() => {}); return { found: !!d };
+});
+on('openLink', async what => shell.openExternal({ cable: 'https://vb-audio.com/Cable/' }[what]));
+app.on('will-quit', () => { if (game) stopGame(); });
 
 // ---------- the AI separator
 const frames = require('./separator/frames.cjs'), aiDir = () => app.isPackaged ? path.join(process.resourcesPath, 'separator') : path.join(here, 'separator'), model = () => app.isPackaged ? path.join(aiDir(), 'htdemucs.onnx') : process.env.MODEL || path.join(here, 'vendor', 'htdemucs.onnx');
