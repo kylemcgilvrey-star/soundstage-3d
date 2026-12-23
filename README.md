@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.3.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.4.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -17,6 +17,10 @@ Every push to `main` also builds the installer on Windows, installs it and opens
 ## How a song is prepared
 
 It opens at once with a quick split, then an AI model (HTDemucs, run on the graphics card if that is faster, otherwise on the processor) separates vocals, bass, drums and the rest in the background and takes over without a gap. Results are kept in the app's data folder, up to 3 GB. The model runs in `separator/`, a small Node program of its own, because its runtime crashes inside Electron.
+
+## The room designer
+
+Set the exact size in feet or metres, choose what each surface is made of, and add furniture. Furniture (`furniture.js`) blocks and dulls sound that has to pass through it, reflects some of it, soaks up echo, and changes how the room rings; seats set where your ears are. `brir.js` works out the sound from this. Rooms are rectangular. Everything is saved with the setup.
 
 ## Live PC sound and receivers
 
