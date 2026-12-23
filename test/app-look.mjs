@@ -1,0 +1,1 @@
+export default async ({ p, app, shot, wait, log }) => { log(await app(() => ({ web: navigator.webdriver, lib: __app.library.length, dur: __app.song?.duration, gain: __app.S.autoGain, state: __app.ctx.state }))); await wait(500); await shot('1'); for (const t of ['mixer', 'room', 'song', 'phones']) { await app(t => { __app.tab = t; }, t); await wait(150); await shot(t); } };

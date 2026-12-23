@@ -1,0 +1,8 @@
+import fs from 'fs'; import { execFileSync } from 'child_process';
+export default async ({ p, app, shot, wait, log }) => {
+  const names = await app(() => __app.library.map(t => t.name));
+  for (const n of names) { const t = Date.now(); await app(n => __app.load(__app.library.find(t => t.name === n), false), n); log(n.padEnd(20), Date.now() - t + 'ms', JSON.stringify(await app(() => ({ now: __app.track?.name, dur: __app.song && +__app.song.duration.toFixed(2), cut: __app.song?.cutoff, mono: __app.song?.mono, toast: document.querySelector('#toast').className ? document.querySelector('#toast').textContent : '' })))); }
+  await app(() => __app.load(__app.library.find(t => t.name.includes('Night')), false)); await wait(200); await app(() => { __app.tab = 'song'; }); await shot('mp3');
+  fs.rmSync('/tmp/exp', { recursive: true, force: true }); fs.mkdirSync('/tmp/exp'); for (const [k, b] of [['flac', 24], ['mp3', 24], ['wav', 24]]) { const t = Date.now(), f = await app(([k, b]) => __app.doExport(k, b, '/tmp/exp/out.' + k), [k, b]); log('export', k, Date.now() - t + 'ms', f, JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration,bit_rate:format_tags=title,artist:stream=codec_name,sample_rate,bits_per_raw_sample', '-of', 'json', f])).streams.map(s => s.codec_name + ' ' + (s.sample_rate || '') + ' ' + (s.bits_per_raw_sample || '')).join(', '), execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:format_tags=title,artist', '-of', 'csv=p=0', f]) + ''); await p.keyboard.press('Escape'); }
+  log(execFileSync('sh', ['-c', 'ls -la /tmp/exp; ffmpeg -hide_banner -i /tmp/exp/out.wav -af volumedetect -f null - 2>&1 | grep -E "max_vol|mean_vol"']) + '');
+};

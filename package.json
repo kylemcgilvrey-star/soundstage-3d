@@ -1,0 +1,89 @@
+{
+ "name": "soundstage-3d",
+ "productName": "Soundstage 3D",
+ "version": "1.0.0",
+ "description": "Turn any song into a speaker room you build yourself, heard on headphones.",
+ "type": "module",
+ "main": "main.cjs",
+ "author": "Soundstage 3D",
+ "license": "UNLICENSED",
+ "private": true,
+ "scripts": {
+  "start": "electron .",
+  "test": "node test/dsp.test.mjs",
+  "dist": "electron-builder --win nsis --x64"
+ },
+ "dependencies": {
+  "music-metadata": "^13.6.4"
+ },
+ "devDependencies": {
+  "electron": "^45.8.2",
+  "electron-builder": "^26.18.0",
+  "@fontsource-variable/familjen-grotesk": "^5.3.1",
+  "@fontsource-variable/figtree": "^5.3.1",
+  "three": "^0.188.0"
+ },
+ "build": {
+  "appId": "app.soundstage3d",
+  "productName": "Soundstage 3D",
+  "copyright": "Soundstage 3D",
+  "directories": {
+   "output": "dist",
+   "buildResources": "build"
+  },
+  "files": [
+   "main.cjs",
+   "preload.cjs",
+   "package.json",
+   "renderer/**",
+   "build/icon.png",
+   "licenses/**"
+  ],
+  "extraResources": [
+   {
+    "from": "licenses",
+    "to": "licenses"
+   }
+  ],
+  "electronLanguages": [
+   "en-US"
+  ],
+  "compression": "maximum",
+  "win": {
+   "target": [
+    {
+     "target": "nsis",
+     "arch": [
+      "x64"
+     ]
+    }
+   ],
+   "icon": "build/icon.ico",
+   "extraResources": [
+    {
+     "from": "vendor-win/ffmpeg.exe",
+     "to": "ffmpeg.exe"
+    }
+   ]
+  },
+  "fileAssociations": [
+   {
+    "ext": "stage3d",
+    "name": "Soundstage 3D setup",
+    "description": "Speaker setup",
+    "role": "Editor"
+   }
+  ],
+  "nsis": {
+   "oneClick": true,
+   "perMachine": false,
+   "runAfterFinish": true,
+   "createDesktopShortcut": true,
+   "createStartMenuShortcut": true,
+   "shortcutName": "Soundstage 3D",
+   "artifactName": "Soundstage-3D-Setup-${version}.${ext}",
+   "include": "build/installer.nsh",
+   "deleteAppDataOnUninstall": false
+  }
+ }
+}

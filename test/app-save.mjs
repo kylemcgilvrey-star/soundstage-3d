@@ -1,0 +1,6 @@
+export default async ({ p, app, shot, wait, log, start, a, dir }) => {
+  await p.keyboard.press('Control+1'); await app(() => { __app.tab = 'phones'; });
+  await p.fill('#model', 'Sony WH-1000XM4'); await wait(300); log('headphones', await app(() => [__app.S.phones.fix, __app.room.corr.map(n => n.gain.value.toFixed(1)).join(' ')])); await p.fill('#model', ''); await wait(200);
+  await p.click('#saveSetup'); await p.fill('#setupName', 'Kitchen'); await shot('save'); await p.keyboard.press('Enter'); await wait(900); log('setups', await app(() => [...document.querySelectorAll('#layout option')].map(o => o.textContent).join('|'))); log('speaker file check', await app(() => { try { return __app.cleanSetup({ room: { w: 1e9, floor: '__proto__' }, speakers: [{ type: 'constructor', name: '<img src=x onerror=alert(1)>', x: NaN, color: 'red;' }, null] }).speakers.map(s => s.type + s.color + s.x + s.name); } catch (e) { return e.message; } }));
+  log('closing'); await a.close(); log('closed'); const n = await start(); await new Promise(r => setTimeout(r, 300)); log('after restart', await n.p.evaluate(() => [__app.S.layout, __app.S.speakers.length, document.querySelector('#layout').selectedOptions[0]?.textContent])); await n.a.close();
+};

@@ -1,0 +1,41 @@
+// Speaker models, room looks and ready-made layouts.
+export const TYPES = {
+  monitor: { name: 'Studio monitor', hp: 38, lp: 20000, width: 110, tone: [2500, 0], size: [.24, .38, .3] },
+  book: { name: 'Bookshelf', hp: 55, lp: 20000, width: 120, tone: [3000, -1], size: [.2, .32, .26] },
+  tower: { name: 'Floor tower', hp: 28, lp: 20000, width: 100, tone: [2200, .8], size: [.26, 1.08, .34] },
+  sat: { name: 'Small satellite', hp: 110, lp: 20000, width: 150, tone: [3500, 1], size: [.12, .18, .13] },
+  centre: { name: 'Centre bar', hp: 60, lp: 20000, width: 130, tone: [1800, 1], size: [.56, .18, .26] },
+  ceiling: { name: 'Ceiling speaker', hp: 70, lp: 18000, width: 150, tone: [3000, 0], size: [.3, .08, .3] },
+  sub: { name: 'Subwoofer', hp: 20, lp: 100, width: 360, tone: [2500, 0], size: [.44, .46, .44] },
+  horn: { name: 'Stage horn', hp: 48, lp: 17000, width: 60, tone: [2600, 3.5], size: [.6, 1.15, .6] },
+  radio: { name: 'Old radio', hp: 220, lp: 5200, width: 160, tone: [1500, 5], size: [.42, .28, .2] },
+};
+export const COLORS = ['#ff6b57', '#7cd0ff', '#ffd166', '#b6f09c', '#f7a8d8', '#c6b3ff', '#ffb27a', '#8ff0df'];
+let n = 0; export const newId = () => 's' + Date.now().toString(36) + (n++).toString(36);
+export const speaker = (name, type, x, y, z, o = {}) => ({
+  id: newId(), name, type, x, y, z, autoAim: true, yaw: 0, pitch: 0, width: TYPES[type].width, hp: TYPES[type].hp, lp: TYPES[type].lp, tone: TYPES[type].tone, vol: 0, delay: 0, flip: false, mute: false, solo: false,
+  eq: [0, 0, 0, 0, 0], feed: 'auto', mix: [1, 1, 1, 1, 1, 1, 1], color: COLORS[0], motion: { kind: 'still', speed: 4, size: 1 }, ...o,
+});
+export const ROOMS = {
+  studio: { name: 'Treated studio', w: 5.4, d: 6.4, h: 2.8, left: 'foam', right: 'foam', front: 'foam', back: 'curtain', floor: 'wood', ceiling: 'tile', echo: .8 },
+  living: { name: 'Living room', w: 5.6, d: 6.6, h: 2.6, left: 'curtain', right: 'plaster', front: 'plaster', back: 'plaster', floor: 'carpet', ceiling: 'plaster', echo: .55 },
+  cinema: { name: 'Home cinema', w: 6.5, d: 8.5, h: 3.1, left: 'curtain', right: 'curtain', front: 'curtain', back: 'curtain', floor: 'carpet', ceiling: 'tile', echo: .8 },
+  club: { name: 'Club', w: 11, d: 14, h: 4.5, left: 'brick', right: 'brick', front: 'curtain', back: 'seats', floor: 'concrete', ceiling: 'tile', echo: .8 },
+  hall: { name: 'Concert hall', w: 18, d: 26, h: 11, left: 'wood', right: 'wood', front: 'wood', back: 'seats', floor: 'seats', ceiling: 'plaster', echo: .9 },
+  garage: { name: 'Concrete garage', w: 6, d: 7, h: 2.7, left: 'concrete', right: 'concrete', front: 'concrete', back: 'plaster', floor: 'concrete', ceiling: 'plaster', echo: .4 },
+  open: { name: 'Open air', w: 14, d: 14, h: 6, left: 'open', right: 'open', front: 'open', back: 'open', floor: 'carpet', ceiling: 'open', echo: 1 },
+};
+export const SURFACE_LABEL = { left: 'Left wall', right: 'Right wall', front: 'Front wall', back: 'Back wall', floor: 'Floor', ceiling: 'Ceiling' };
+// az: degrees clockwise from straight ahead. y is height.
+const ring = (list, r, me) => list.map(([name, type, az, y, o = {}], i) => { const a = az * Math.PI / 180, d = o.r || r; const { r: _, ...rest } = o; return speaker(name, type, +(me.x + Math.sin(a) * d).toFixed(2), y, +(me.z - Math.cos(a) * d).toFixed(2), { color: COLORS[i % COLORS.length], ...rest }); });
+const make = (roomKey, me, r, list) => () => { const { name, ...room } = ROOMS[roomKey]; const listener = { x: 0, y: 1.2, z: .3, yaw: 0, ...me }; return { room, listener, speakers: ring(list, r, listener) }; };
+export const LAYOUTS = {
+  s51: { name: '5.1 surround', make: make('living', {}, 2.1, [['Front left', 'tower', -30, 1], ['Centre', 'centre', 0, .95], ['Front right', 'tower', 30, 1], ['Surround left', 'book', -112, 1.35], ['Surround right', 'book', 112, 1.35], ['Subwoofer', 'sub', -50, .23, { r: 2.9, vol: -3 }]]) },
+  s714: { name: '7.1.4 with height', make: make('cinema', {}, 2.5, [['Front left', 'tower', -30, 1], ['Centre', 'centre', 0, .95], ['Front right', 'tower', 30, 1], ['Side left', 'book', -90, 1.4], ['Side right', 'book', 90, 1.4], ['Rear left', 'book', -142, 1.4], ['Rear right', 'book', 142, 1.4], ['Top front left', 'ceiling', -40, 3.02, { r: 1.9 }], ['Top front right', 'ceiling', 40, 3.02, { r: 1.9 }], ['Top rear left', 'ceiling', -140, 3.02, { r: 1.9 }], ['Top rear right', 'ceiling', 140, 3.02, { r: 1.9 }], ['Subwoofer', 'sub', 12, .23, { r: 3.4, vol: -2 }]]) },
+  stereo: { name: 'Studio stereo', make: make('studio', { z: .1 }, 1.6, [['Left', 'monitor', -30, 1.2, { feed: 'left' }], ['Right', 'monitor', 30, 1.2, { feed: 'right' }]]) },
+  quad: { name: 'Four corners', make: make('living', {}, 2.4, [['Front left', 'monitor', -45, 1.2], ['Front right', 'monitor', 45, 1.2], ['Rear left', 'monitor', -135, 1.2], ['Rear right', 'monitor', 135, 1.2]]) },
+  dome: { name: 'Dome', make: make('cinema', { z: 0 }, 2.4, [...[0, 60, 120, 180, 240, 300].map((a, i) => ['Ring ' + (i + 1), 'monitor', a, 1.2]), ...[45, 135, 225, 315].map((a, i) => ['Top ' + (i + 1), 'sat', a, 2.7, { r: 1.5 }]), ['Subwoofer', 'sub', 25, .23, { r: 3, vol: -2 }]]) },
+  concert: { name: 'Live concert', make: make('hall', { z: 5 }, 9, [['Stage left', 'horn', -32, 3.2, { vol: 10 }], ['Stage right', 'horn', 32, 3.2, { vol: 10 }], ['Centre fill', 'horn', 0, 2, { vol: 7, feed: 'vocals' }], ['Hall left', 'book', -110, 3, { r: 6, vol: 5, feed: 'roomL' }], ['Hall right', 'book', 110, 3, { r: 6, vol: 5, feed: 'roomR' }], ['Subwoofer', 'sub', 8, .5, { r: 9, vol: 9 }]]) },
+  orbit: { name: 'Orbiting vocals', make: make('studio', { z: 0 }, 1.8, [['Left', 'monitor', -40, 1.2, { feed: 'sideL' }], ['Right', 'monitor', 40, 1.2, { feed: 'sideR' }], ['Circling voice', 'sat', 0, 1.5, { feed: 'vocals', motion: { kind: 'circle', speed: 5, size: 1 } }], ['Drums behind', 'monitor', 180, 1, { feed: 'drums' }], ['Air left', 'sat', -110, 2.2, { feed: 'roomL' }], ['Air right', 'sat', 110, 2.2, { feed: 'roomR' }], ['Subwoofer', 'sub', 0, .23, { r: 2.4, vol: -3 }]]) },
+};
+export const fresh = () => ({ version: 1, layout: '5.1 surround', ...LAYOUTS.s51.make(), song: { vocals: 0, instruments: 0, drums: 0, ambience: 0, bass: 0, clarity: 0, highs: 0, cutoff: 0 }, phones: { ears: 'studio', head: 100, fix: false, model: '', bass: 0, treble: 0 }, volume: 80, level: true, autoGain: 1, compare: false });
