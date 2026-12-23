@@ -54,15 +54,16 @@ let loading = null, studio = null;
 const studioSay = (t, p = 0) => { $('split').hidden = !t; $('split').firstChild.textContent = t || ''; $('split').lastChild.style.setProperty('--p', p * 100 + '%'); }; let sayT;
 // Separates the song properly in the background, then swaps the result in while the music keeps going.
 function startStudio(buf, t, job, cutoff) {
-  if (!canStudio || !studioOn || t.demo || song.studio || buf.duration > LONGEST) return; const mine = studio = { p: 0, on: '' };
+  if (!canStudio || !studioOn || t.demo || song.studio || buf.duration > LONGEST) return; const stop = new AbortController(), mine = studio = { p: 0, on: '', stop };
   mine.done = (async () => {
-    clearTimeout(sayT); studioSay('Separating the instruments', .01); const stems = await studioParts(pc, buf, t.path, { cutoff }, (p, on) => { if (studio !== mine) return; mine.p = p; mine.on = on; studioSay(`Separating the instruments: ${Math.round(p * 100)}%`, p); mine.tell?.(p); }, job.signal);
+    clearTimeout(sayT); studioSay('Separating the instruments', .01); const stems = await studioParts(pc, buf, t.path, { cutoff }, (p, on) => { if (studio !== mine) return; mine.p = p; mine.on = on; studioSay(`Separating the instruments: ${Math.round(p * 100)}%`, p); mine.tell?.(p); }, stop.signal); job.signal.throwIfAborted();
     const next = await prepare(buf, undefined, job.signal, stems); next.cutoff = cutoff; next.dryLoud = song.dryLoud; const gain = S.level ? await matchLoudness(next, S, earsNow(), headphones) : .4; job.signal.throwIfAborted(); levelRun++; swapSong(next, gain);
     studioSay('Every part is now separate', 1); sayT = setTimeout(studioSay, 5000); if (tab === 'song') panel();
-  })().catch(e => { if (studio === mine) studioSay(); if (e.name !== 'AbortError') { console.warn('separation', e); mine.failed = true; toast('The detailed separation did not work for this song, so the quick one stays in use.'); } }).finally(() => { mine.over = true; if (studio === mine) studio = null; });
+  })().catch(e => { if (studio === mine) studioSay(); if (e.name !== 'AbortError' && !job.signal.aborted) { console.warn('separation', e); mine.failed = true; toast('The detailed separation did not work for this song, so the quick one stays in use.'); } }).finally(() => { mine.over = true; if (studio === mine) studio = null; });
 }
 async function load(t, autoplay) {
-  const before = song && track; loading?.abort(); studio = null; studioSay(); const job = loading = new AbortController(); await play(false); const name = t.tags?.title || t.name; busy(name, 'Opening', .02); track = t; drawSongs();
+  const before = song && track; loading?.abort(); if (studio && (studio.p < .5 || t === track)) studio.stop.abort(); studio = null; studioSay();      // more than half done: finish it quietly, ready for next time
+  const job = loading = new AbortController(); await play(false); const name = t.tags?.title || t.name; busy(name, 'Opening', .02); track = t; drawSongs();
   try {
     let buf; if (t.demo) { const [L, R] = demoSong(); buf = new AudioBuffer({ length: L.length, numberOfChannels: 2, sampleRate: RATE }); buf.copyToChannel(L, 0); buf.copyToChannel(R, 1); }
     else {
