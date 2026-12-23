@@ -1,5 +1,5 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
-import { trace, drawIR, directIR, tailIR, bearing, RATE, REF, LAW } from './brir.js';
+import { trace, drawIR, directIR, tailIR, bearing, face, RATE, REF, LAW } from './brir.js';
 import { apart } from './head.js'; import { responseOf, spillOf } from './speakers.js';
 import { partsOf, missingParts } from './feeds.js'; import { rangesOf, toneFor, toneFilter } from './tone.js';
 export const dB = v => 10 ** (v / 20);
@@ -52,7 +52,7 @@ export function gameSpots(speakers, me, room) {
 }
 const spots = (speakers, me, far) => speakers.map(s => {
   const m = partsOf(s), i = m.indexOf(Math.max(...m)), az = RECEIVER[8][i]?.[1]; if (s.type === 'sub' || az === null || m.some((v, k) => k !== i && v > .2 * m[i])) return s;
-  const a = az * Math.PI / 180, y = me.yaw * Math.PI / 180, front = far * Math.cos(a), left = far * Math.sin(a); return { ...s, x: me.x - front * Math.sin(y) - left * Math.cos(y), y: me.y, z: me.z - front * Math.cos(y) + left * Math.sin(y), autoAim: true, motion: { ...s.motion, kind: 'still' } };
+  const a = az * Math.PI / 180, y = me.yaw * Math.PI / 180, front = far * Math.cos(a), left = far * Math.sin(a); return face({ ...s, x: me.x - front * Math.sin(y) - left * Math.cos(y), y: me.y, z: me.z - front * Math.cos(y) + left * Math.sin(y), motion: { ...s.motion, kind: 'still' } }, me);
 });
 export const bare = state => { if (!state.raw) return state; const p = plain(state); return { ...p, room: { ...state.room, echo: 0, modes: 0, items: [], raw: true, space: (state.space ?? 40) / 100 } }; };
 const moving = s => s.motion && s.motion.kind !== 'still';
@@ -225,20 +225,21 @@ const loudness = async (buf, real) => {      // roughly how loud it sounds, igno
 // what the room sounds like, unless you ask for the original tone (trueTone), which takes out most of it. Speakers are taken as perfect here, so a radio keeps sounding like a radio.
 export async function matchTone(song, state, ears) {
   if (!(state.raw || state.trueTone) || !state.speakers.length || missingParts(state).length) return null; const length = Math.min(5, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0)), flat = { vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0, bass: 0, clarity: 0, highs: 0 };
-  const st = { ...plain({ ...state, speakers: state.speakers.map(s => ({ ...s, solo: false, mute: false, vol: 0, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
+  const st = { ...plain({ ...state, speakers: state.speakers.map(s => ({ ...s, solo: false, mute: false, vol: 0, autoAim: true, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
   const go = async compare => { const b = await render(song, st, ears, null, { from, length, compare }); return rangesOf([b.getChannelData(0), b.getChannelData(1)]); }, [got, want] = await Promise.all([go(false), song.dryRanges || go(true)]); song.dryRanges = want; return toneFor(got, want, state.raw ? 1 : .65);
 }
 // How much louder or quieter the setup should be than the original song: speakers further away than usual for the room are quieter,
-// 6 dB for each doubling, and turning all of them down makes everything quieter. Without this the levelling below would undo both.
+// by the same rule as each speaker, and turning all of them down makes everything quieter. Without this the levelling below would undo both.
 export function nearness(state) {
   const { room, listener, speakers } = bare(state), list = speakers.filter(s => s.type !== 'sub'), usual = Math.max(1.3, .35 * Math.min(room.w, room.d)); if (!list.length) return 1;
-  const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : (usual / Math.max(.3, bearing(s, listener).r) * dB(s.vol)) ** 2), 0) / list.length); return Math.min(1.4, Math.max(.18, g));
+  const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : ((usual / Math.max(.3, bearing(s, listener).r)) ** LAW * dB(s.vol)) ** 2), 0) / list.length); return Math.min(2, Math.max(.1, g));
 }
 // The gain that makes the room exactly as loud as the original song, judged on its loudest few seconds.
 export async function matchLoudness(song, state, ears, headphones, real = 0) {
   const length = Math.min(4, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0));
   // Headphone settings and song polish are left out: only the room itself should be levelled.
-  const st = { ...state, autoGain: 1, speakers: state.speakers.map(s => ({ ...s, solo: false })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0 } };
+  // They are measured facing you, so that turning one away stays audible.
+  const st = { ...state, autoGain: 1, speakers: state.speakers.map(s => ({ ...s, solo: false, autoAim: true })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0 } };
   const go = compare => render(song, st, ears, headphones, { from, length, compare, real }).then(b => loudness(b, real));
   const [wet, dry] = await Promise.all([go(false), song['dryLoud' + real] || go(true)]); song['dryLoud' + real] = dry;
   return wet < 1e-6 ? 1 : Math.min(6, Math.max(.05, dry / wet)) * nearness(state);

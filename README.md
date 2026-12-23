@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.9.1.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.10.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -34,7 +34,9 @@ Where no figure was published, such as how much deeper one cabinet reaches than 
 
 Set the exact size in feet or metres, choose what each surface is made of, and add furniture. Furniture (`furniture.js`) blocks and dulls sound that has to pass through it, reflects some of it, soaks up echo, and changes how the room rings; seats set where your ears are. `brir.js` works out the sound from this. Rooms are rectangular. Everything is saved with the setup.
 
-Walls send sound back depending on the angle it arrives at, and scatter part of it. The amount of lasting echo follows the standard formula for the room's size, its surfaces and how narrowly each speaker aims; `test/furniture.test.mjs` checks this. Speakers get 6 dB quieter for every doubling of the distance, and `nearness` in `engine.js` keeps the automatic loudness from undoing that. New furnished rooms start at 80% echo.
+Walls send sound back depending on the angle it arrives at, and scatter part of it. The amount of lasting echo follows the standard formula for the room's size, its surfaces and how narrowly each speaker aims; `test/furniture.test.mjs` checks this. Speakers get 7.5 dB quieter for every doubling of the distance (6 is real life; `LAW` in `brir.js`), and `nearness` in `engine.js` keeps the automatic loudness from undoing that. New furnished rooms start at 80% echo.
+
+Speakers keep the direction you give them (`face` in `brir.js` turns one towards you once), and one that faces away is duller and quieter, with or without a room. "Always point at me" makes one follow you.
 
 ## Head tracking
 

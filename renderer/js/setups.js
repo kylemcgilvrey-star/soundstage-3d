@@ -1,4 +1,5 @@
 import { dealParts } from './feeds.js'; import { item, settle, seatOn } from './furniture.js';
+import { face } from './brir.js';
 // Speaker models, room looks and ready-made layouts.
 export { TYPES } from './speakers.js'; import { stock } from './speakers.js';
 export const COLORS = ['#ff6b57', '#7cd0ff', '#ffd166', '#b6f09c', '#f7a8d8', '#c6b3ff', '#ffb27a', '#8ff0df'];
@@ -29,7 +30,7 @@ export const FURNISHED = {
 export const SURFACE_LABEL = { left: 'Left wall', right: 'Right wall', front: 'Front wall', back: 'Back wall', floor: 'Floor', ceiling: 'Ceiling' };
 // az: degrees clockwise from straight ahead. y is height.
 const ring = (list, r, me) => list.map(([name, type, az, y, o = {}], i) => { const a = az * Math.PI / 180, d = o.r || r; const { r: _, ...rest } = o; return speaker(name, type, +(me.x + Math.sin(a) * d).toFixed(2), y, +(me.z - Math.cos(a) * d).toFixed(2), { color: COLORS[i % COLORS.length], ...rest }); });
-const make = (roomKey, me, r, list) => () => { const { name, ...room } = ROOMS[roomKey]; const listener = { x: 0, y: 1.2, z: .3, yaw: 0, ...me }; return dealParts({ room, listener, speakers: ring(list, r, listener) }); };
+const make = (roomKey, me, r, list) => () => { const { name, ...room } = ROOMS[roomKey]; const listener = { x: 0, y: 1.2, z: .3, yaw: 0, ...me }; return dealParts({ room, listener, speakers: ring(list, r, listener).map(s => s.motion.kind === 'still' ? face(s, listener) : { ...s, autoAim: 'always' }) }); };
 // For films and games: whatever is on the left stays on the left, with speech in the middle and the surroundings behind.
 const lr = right => mix => ({ feed: 'custom', mix: right ? [mix[0], mix[1], mix[3], mix[2], mix[5], mix[4], mix[7], mix[6]] : mix }), front = r => lr(r)([.2, .9, .95, 0, .85, 0, .25, 0]), side = r => lr(r)([0, 0, .3, 0, .5, 0, .95, 0]), rear = r => lr(r)([0, 0, .15, 0, .25, 0, 1.05, 0]);
 export const LAYOUTS = {

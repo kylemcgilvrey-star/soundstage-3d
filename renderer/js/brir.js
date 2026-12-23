@@ -1,6 +1,6 @@
 import { FFT } from './dsp.js'; import { patternOf, REACH } from './speakers.js'; import { solids, blocked, materialAt, route, bounces, soaked } from './furniture.js';
 // The room model: works out what each ear hears from a speaker at a given spot.
-export const SPEED = 343, RATE = 48000, IR_LEN = 4608, REF = 2, LAW = 1;     // REF: distance in metres at which a speaker is at 0 dB. LAW 1: 6 dB quieter for every doubling of the distance, as in real life
+export const SPEED = 343, RATE = 48000, IR_LEN = 4608, REF = 2, LAW = 1.25;     // REF: distance in metres at which a speaker is at 0 dB. LAW 1 is real life, 6 dB quieter for every doubling of the distance. A little more, 7.5 dB, makes near and far easier to hear
 
 export class Ears {
   constructor(buf) {
@@ -90,6 +90,12 @@ export function aimOf(s, pos, me) {
   return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
 }
 
+// Turns a speaker to face someone, once. After that it keeps this direction. Floor-standing ones stay upright.
+const deg = v => +(v * 180 / Math.PI).toFixed(1);
+export function face(s, me) { const b = bearing(s, me); s.autoAim = false; s.yaw = deg(Math.atan2(-b.dx, -b.dz)); s.pitch = s.type === 'tower' || s.type === 'sub' ? 0 : deg(Math.asin(Math.max(-1, Math.min(1, -b.dy / b.r)))); return s; }
+// How many degrees a speaker points away from someone.
+export function turnedAway(s, me) { const b = bearing(s, me), a = aimOf(s, s, me); return Math.acos(Math.max(-1, Math.min(1, -(a[0] * b.dx + a[1] * b.dy + a[2] * b.dz) / b.r))) * 180 / Math.PI; }
+
 const SINC = (() => {     // windowed-sinc table for delays that fall between samples
   const n = 16, steps = 128, t = new Float32Array(n * (steps + 1));
   for (let s = 0; s <= steps; s++) { let sum = 0; for (let i = 0; i < n; i++) { const x = i - 7 - s / steps, w = Math.cos(Math.PI * x / 17) ** 2, v = (Math.abs(x) < 1e-9 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w; t[s * n + i] = v; sum += v; } for (let i = 0; i < n; i++) t[s * n + i] /= sum; }
@@ -111,14 +117,14 @@ export function paths(room, me, pos, order = 2) {
   return list;
 }
 
-// Without a room the sound comes straight to you, untouched, and every speaker's arrives together, which keeps shared notes sharp.
+// Without a room the sound comes straight to you, untouched unless the speaker is turned away, and every speaker's arrives together, which keeps shared notes sharp.
 // Sound with nothing around it seems to sit inside your head, though. So `space` adds a few faint, very short reflections from other
 // directions, which place it outside again. They are over within 25 ms, too soon to be heard as echo.
 // [degrees round, degrees up, ms later, dB at full strength]
 const HINTS = [[0, -38, 3.1, -10], [55, 0, 5.3, -9], [-55, 0, 7.4, -10], [110, 10, 11.9, -12], [-110, 10, 14.3, -12], [25, 40, 16.7, -13], [160, 20, 20.3, -14]];
 function openAir(room, me, s, pos) {
-  const b = bearing(pos, me), g = (REF / Math.max(.3, b.r)) ** LAW, list = [{ r: b.r, at: REF, dx: b.dx, dy: b.dy, dz: b.dz, lo: g, mid: g, hi: g, direct: true, poles: [0, 0] }], az = Math.atan2(b.dx, b.dz), el = Math.asin(Math.max(-1, Math.min(1, b.dy / b.r))), poles = [250, 3500].map(f => Math.exp(-2 * Math.PI * f / RATE));
-  if (room.space > 0 && s.type !== 'sub') HINTS.forEach(([round, up, ms, db], i) => { const a = az + round * Math.PI / 180, e = Math.max(-1.4, Math.min(1.4, el + up * Math.PI / 180)), v = g * room.space * 10 ** (db / 20); list.push({ r: REF, at: REF + ms * (1 + .16 * Math.sin(2 * az + i * 2.1)) / 1000 * SPEED, dx: Math.sin(a) * Math.cos(e) * REF, dy: Math.sin(e) * REF, dz: Math.cos(a) * Math.cos(e) * REF, lo: v * .7, mid: v, hi: v * .6, direct: false, poles }); });
+  const b = bearing(pos, me), g = (REF / Math.max(.3, b.r)) ** LAW, p = patternOf(s), [lo, mid, hi] = p.at(aimOf(s, pos, me), [-b.dx / b.r, -b.dy / b.r, -b.dz / b.r]), list = [{ r: b.r, at: REF, dx: b.dx, dy: b.dy, dz: b.dz, lo: g * lo, mid: g * mid, hi: g * hi, direct: true, poles: [p.low, p.high].map(f => Math.exp(-2 * Math.PI * f / RATE)) }], az = Math.atan2(b.dx, b.dz), el = Math.asin(Math.max(-1, Math.min(1, b.dy / b.r))), poles = [250, 3500].map(f => Math.exp(-2 * Math.PI * f / RATE));
+  if (room.space > 0 && s.type !== 'sub') HINTS.forEach(([round, up, ms, db], i) => { const a = az + round * Math.PI / 180, e = Math.max(-1.4, Math.min(1.4, el + up * Math.PI / 180)), v = g * room.space * 10 ** (db / 20); list.push({ r: REF, at: REF + ms * (1 + .16 * Math.sin(2 * az + i * 2.1)) / 1000 * SPEED, dx: Math.sin(a) * Math.cos(e) * REF, dy: Math.sin(e) * REF, dz: Math.cos(a) * Math.cos(e) * REF, lo: v * .7 * Math.abs(lo), mid: v * (.1 + .9 * Math.abs(mid)), hi: v * .6 * (.05 + .95 * Math.abs(hi)), direct: false, poles }); });
   return { list, bass: null };
 }
 
