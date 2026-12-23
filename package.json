@@ -10,7 +10,7 @@
  "private": true,
  "scripts": {
   "start": "electron .",
-  "test": "node test/dsp.test.mjs && node test/live.test.mjs && node test/game.test.mjs",
+  "test": "node test/dsp.test.mjs && node test/live.test.mjs && node test/game.test.mjs && node test/furniture.test.mjs",
   "dist": "electron-builder --win nsis --x64"
  },
  "dependencies": {
