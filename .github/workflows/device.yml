@@ -1,0 +1,10 @@
+name: Sound device check
+on: { push: { branches: [sound-ci] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - { shell: pwsh, run: "./test/windows-device.ps1" }
