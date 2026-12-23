@@ -14,6 +14,8 @@ export function toneFor(got, want, share) {
   const top = Math.max(...want), sure = want.map(v => Math.min(1, Math.max(0, (v - top + 62) / 12))), diff = got.map((v, i) => want[i] - v);      // ranges with nothing in them say nothing
   let m = 0, w = 0; for (let i = 7; i < 16; i++) { m += diff[i] * sure[i]; w += sure[i]; } m = w ? m / w : 0; const d = diff.map((v, i) => (v - m) * sure[i]); return d.map((v, i) => +(Math.max(-7, Math.min(5, ((d[i - 1] ?? v) + 2 * v + (d[i + 1] ?? v)) / 4 * share))).toFixed(2));
 }
+// Takes out bass that is louder than it should be, below about 300 Hz, and changes nothing else.
+export const lessBass = (got, want) => toneFor(got, want, .9).map((v, i) => RANGES[i] < 300 ? Math.min(0, +v.toFixed(2)) : 0);
 // The same as a filter that adds no delay (minimum phase).
 export function toneFilter(tone, len = 2048) {
   const n = 8192, fft = new FFT(n), re = new Float64Array(n), im = new Float64Array(n); for (let k = 0; k <= n / 2; k++) { const x = Math.min(RANGES.length - 1, Math.max(0, 2 * Math.log2(Math.max(1, k * RATE / n) / RANGES[0]))), i = Math.min(RANGES.length - 2, Math.floor(x)), t = (1 - Math.cos((x - i) * Math.PI)) / 2; re[k] = re[(n - k) % n] = (tone[i] * (1 - t) + tone[i + 1] * t) / 8.685889638; }

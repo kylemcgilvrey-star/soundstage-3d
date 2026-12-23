@@ -33,7 +33,7 @@ export const HELP = {
     'Rebuild treble': ['Fills in the high notes that MP3s and streams throw away. Leave it at 0 for songs in full quality.', 'As recorded', 'Sparkling'], ...TONE,
     'Separate the instruments with AI': 'Splits the song into clean parts, so each speaker can play its own instrument. This can take a few minutes the first time you open a song, and the music keeps playing meanwhile.',
     Vocals: part('Singing and speech.'), 'Bass line': part('The bass guitar or bass synth.'), Instruments: part('Guitars, piano, strings and everything else that carries the tune.'), Drums: part('Kick, snare and cymbals.'), Ambience: part('The echo and air already in the recording. More of it sounds wider and further away.'),
-    'Keep the same loudness as the original': 'Matches the volume of the untouched song, so that comparing the two is fair. Louder always seems better at first.', Reset: 'Puts everything in this tab back to normal.',
+    'Level the song at your seat': 'Matches a full surround setup to the volume of the untouched song. Small, few or distant speakers still sound weaker.', Reset: 'Puts everything in this tab back to normal.',
   },
   live: {
     ...TONE, 'Speech and centre': part('Voices, and whatever is in the middle.'), 'Deep bass in the centre': part('Bass that comes from straight ahead, such as explosions and bass lines.'), 'Bangs and hits': part('Short, sharp sounds, such as drums, shots and doors.'), 'Left and right sounds': part('Whatever is clearly on one side.'), Surroundings: part('Wind, crowds and echo. More of it wraps around you.'), Reset: 'Puts everything in this tab back to normal.',

@@ -26,3 +26,8 @@ const N = 32768, spec = ir => { const f = new FFT(N), re = new Float64Array(N), 
     const { a, A } = reverbTimes(R)[1], got = 10 * Math.log10(E / D), want = 10 * Math.log10(16 * Math.PI * far * far * (1 - a) / A / REACH[1]); console.log(k, 'echo next to straight sound, dB', got.toFixed(1), 'expected', want.toFixed(1)); assert(Math.abs(got - want) < 2.5, k + ' echoes too much or too little'); }
   const at = z => nearness({ room: { w: 12, d: 16, h: 4 }, listener: { x: 0, y: 1, z: 0, yaw: 0 }, speakers: [{ type: 'monitor', x: 0, y: 1, z, vol: 0 }] }); assert(Math.abs(20 * Math.log10(at(-5) / at(-10)) - 7.5) < .1, 'twice as far should be 7.5 dB quieter');
 }
+{ // Small speakers and small setups sound weaker, and two speakers play plain left and right.
+  const { LAYOUTS } = await import('../renderer/js/setups.js'), { nearness } = await import('../renderer/js/engine.js'), { dealParts } = await import('../renderer/js/feeds.js'), level = (l, type) => { const d = LAYOUTS[l].make(); if (type) for (const s of d.speakers) s.type = type; return 20 * Math.log10(nearness(d)); };
+  const [full, towers, monitors, small] = [level('s51'), level('stereo', 'tower'), level('stereo'), level('stereo', 'sat')]; assert(Math.abs(full) < 2 && monitors < full - 4 && small < monitors - 4 && towers > monitors + 5, [full, towers, monitors, small].join());
+  for (const channels of [false, true]) { const d = LAYOUTS.s51.make(); d.channels = channels; d.speakers = d.speakers.filter(s => /^Front/.test(s.name)); for (const s of d.speakers) s.feed = 'auto'; dealParts(d); const [l, r] = d.speakers.map(s => s.mix); assert.deepEqual(channels ? [l[0], l[1], r[0], r[1]] : [l[4], l[5], r[4], r[5]], [1, 0, 0, 1]); }
+}

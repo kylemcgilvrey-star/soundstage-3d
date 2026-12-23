@@ -3,19 +3,23 @@
 // width: how wide the treble spreads (6 dB down at the edges, side to side), tall: the same up and down, as a share of width.
 // mid: the same for the range between bass and treble, [side to side, up and down], in degrees.
 // shape: what else its sound has of its own, as [filter, Hz, dB, Q].
+// power: how loud it plays next to a floor tower, in dB. Small cones move less air.
 export const TYPES = {
-  monitor: { name: 'Studio monitor', box: 'ported', hp: 56, lp: 20000, width: 110, tall: .8, mid: [140, 115], shape: [], size: [.19, .3, .18], note: '5-inch woofer. Flat, with bass down to about 56 Hz.' },
-  monitor8: { name: 'Large studio monitor', box: 'ported', hp: 37, lp: 20000, width: 100, tall: .8, mid: [125, 105], shape: [], size: [.29, .43, .28], note: '8-inch woofer. Flat, with bass down to about 37 Hz.' },
-  nearfield: { name: 'Classic nearfield', box: 'sealed', hp: 85, lp: 18000, width: 105, tall: .8, mid: [135, 110], shape: [['peaking', 1700, 4.5, .6], ['highshelf', 9000, -3, 0]], size: [.38, .22, .2], note: 'The old studio standard: a small sealed box, tight and light in the bass, forward in the middle.' },
-  book: { name: 'Bookshelf', box: 'ported', hp: 60, lp: 20000, width: 100, tall: .8, mid: [140, 115], shape: [['peaking', 110, 1, 1], ['peaking', 3000, -1, .8]], size: [.2, .34, .26], note: '6-inch woofer. Slightly warm, and a little relaxed where voices get sharp.' },
-  tower: { name: 'Floor tower', box: 'ported', hp: 40, lp: 20000, width: 125, tall: .7, mid: [135, 80], shape: [], size: [.23, 1.08, .34], note: 'Several woofers. Full bass down to about 40 Hz.' },
-  sat: { name: 'Small satellite', box: 'sealed', hp: 150, lp: 18000, width: 120, tall: 1, mid: [180, 180], shape: [['peaking', 5500, 2, 1]], size: [.12, .18, .13], note: '3-inch driver. Needs a subwoofer: there is little below 150 Hz.' },
-  centre: { name: 'Centre bar', box: 'ported', hp: 60, lp: 20000, width: 100, tall: .9, mid: [65, 130], shape: [], size: [.56, .18, .26], note: 'Two woofers side by side. Voices are clearest close to the middle and dull off to the sides.' },
-  ceiling: { name: 'Ceiling speaker', box: 'ported', hp: 90, lp: 17500, width: 110, tall: 1, mid: [130, 130], shape: [], size: [.3, .08, .3], note: 'A 6-inch woofer in a small can. Little below 90 Hz.' },
-  sub: { name: 'Subwoofer', box: 'ported', hp: 22, lp: 100, width: 360, tall: 1, mid: [360, 360], shape: [], size: [.44, .46, .44], note: '12-inch woofer. Deep bass only, equally loud all round.' },
-  horn: { name: 'Stage horn', box: 'ported', hp: 56, lp: 18000, width: 90, tall: .55, mid: [105, 90], shape: [['peaking', 2600, 1.5, .8]], size: [.48, .8, .46], note: '15-inch woofer and a horn. Aims its sound at the crowd, with less spill and less echo.' },
-  radio: { name: 'Old radio', box: 'open', hp: 130, lp: 5500, width: 150, tall: 1, mid: [170, 170], shape: [['peaking', 190, 2, 1.2], ['peaking', 1800, 4, .8]], size: [.42, .28, .2], note: 'One paper cone in a wooden case with an open back.' },
+  monitor: { power: -6, name: 'Studio monitor', box: 'ported', hp: 56, lp: 20000, width: 110, tall: .8, mid: [140, 115], shape: [], size: [.19, .3, .18], note: '5-inch woofer. Flat, with bass down to about 56 Hz.' },
+  monitor8: { power: -1.5, name: 'Large studio monitor', box: 'ported', hp: 37, lp: 20000, width: 100, tall: .8, mid: [125, 105], shape: [], size: [.29, .43, .28], note: '8-inch woofer. Flat, with bass down to about 37 Hz.' },
+  nearfield: { power: -7, name: 'Classic nearfield', box: 'sealed', hp: 85, lp: 18000, width: 105, tall: .8, mid: [135, 110], shape: [['peaking', 1700, 4.5, .6], ['highshelf', 9000, -3, 0]], size: [.38, .22, .2], note: 'The old studio standard: a small sealed box, tight and light in the bass, forward in the middle.' },
+  book: { power: -5, name: 'Bookshelf', box: 'ported', hp: 60, lp: 20000, width: 100, tall: .8, mid: [140, 115], shape: [['peaking', 110, 1, 1], ['peaking', 3000, -1, .8]], size: [.2, .34, .26], note: '6-inch woofer. Slightly warm, and a little relaxed where voices get sharp.' },
+  tower: { power: 0, name: 'Floor tower', box: 'ported', hp: 40, lp: 20000, width: 125, tall: .7, mid: [135, 80], shape: [], size: [.23, 1.08, .34], note: 'Several woofers. Full bass down to about 40 Hz.' },
+  sat: { power: -11, name: 'Small satellite', box: 'sealed', hp: 150, lp: 18000, width: 120, tall: 1, mid: [180, 180], shape: [['peaking', 5500, 2, 1]], size: [.12, .18, .13], note: '3-inch driver. Needs a subwoofer: there is little below 150 Hz.' },
+  centre: { power: -2.5, name: 'Centre bar', box: 'ported', hp: 60, lp: 20000, width: 100, tall: .9, mid: [65, 130], shape: [], size: [.56, .18, .26], note: 'Two woofers side by side. Voices are clearest close to the middle and dull off to the sides.' },
+  ceiling: { power: -6, name: 'Ceiling speaker', box: 'ported', hp: 90, lp: 17500, width: 110, tall: 1, mid: [130, 130], shape: [], size: [.3, .08, .3], note: 'A 6-inch woofer in a small can. Little below 90 Hz.' },
+  sub: { power: 0, name: 'Subwoofer', box: 'ported', hp: 22, lp: 100, width: 360, tall: 1, mid: [360, 360], shape: [], size: [.44, .46, .44], note: '12-inch woofer. Deep bass only, equally loud all round.' },
+  horn: { power: 3, name: 'Stage horn', box: 'ported', hp: 56, lp: 18000, width: 90, tall: .55, mid: [105, 90], shape: [['peaking', 2600, 1.5, .8]], size: [.48, .8, .46], note: '15-inch woofer and a horn. Aims its sound at the crowd, with less spill and less echo.' },
+  radio: { power: -14, name: 'Old radio', box: 'open', hp: 130, lp: 5500, width: 150, tall: 1, mid: [170, 170], shape: [['peaking', 190, 2, 1.2], ['peaking', 1800, 4, .8]], size: [.42, .28, .2], note: 'One paper cone in a wooden case with an open back.' },
 };
+export const powerOf = s => (TYPES[s.type] || TYPES.monitor).power;
+// How loud it plays among the others. fit: what evened out a ready-made setup's own mix of big and small speakers, as a receiver does.
+export const punchOf = s => powerOf(s) + (s.fit || 0);
 const BUTTER = [-5.33, 2.32];      // Q in dB: together a flat start and then 24 dB per octave
 // How each cabinet handles the bottom end. deep: how far down it reaches next to a ported box of the same size (1 is the same).
 // hp: two bass cut filters, as [times the 3 dB point, Q in dB].

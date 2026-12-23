@@ -1,7 +1,7 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
 import { trace, drawIR, directIR, tailIR, bearing, face, RATE, REF, LAW } from './brir.js';
-import { apart } from './head.js'; import { responseOf, spillOf } from './speakers.js';
-import { partsOf, missingParts } from './feeds.js'; import { rangesOf, toneFor, toneFilter } from './tone.js';
+import { apart } from './head.js'; import { responseOf, spillOf, powerOf, punchOf } from './speakers.js';
+import { partsOf, missingParts } from './feeds.js'; import { rangesOf, toneFor, lessBass, toneFilter } from './tone.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
 export const BANDS = [[90, 'lowshelf'], [350, 'peaking'], [1200, 'peaking'], [3800, 'peaking'], [9000, 'highshelf']];
@@ -92,14 +92,14 @@ class Speaker {
   // While your head is followed, the straight sound has two short filters of its own that take turns. Each new one is ready in
   // about 10 ms, so it can keep up with a camera. Returns false if the last change is still fading in.
   turn(head, state) {
-    const c = this.room.ctx, now = c.currentTime; if (now < (this.free || 0)) return false; const first = !this.pair, { ir, wait } = directIR(this.room.ears, this.tr, state.listener.yaw, state.phones.head / 100, head);
+    const c = this.room.ctx, now = c.currentTime; if (now < (this.idle || 0)) return false; const first = !this.pair, { ir, wait } = directIR(this.room.ears, this.tr, state.listener.yaw, state.phones.head / 100, head);
     this.pair ||= [0, 1].map(() => { const far = new DelayNode(c, { maxDelayTime: .11, channelCount: 1, channelCountMode: 'explicit' }), conv = new ConvolverNode(c, { disableNormalization: true }), out = new GainNode(c, { gain: 0 }); this.vol.connect(far).connect(conv).connect(out).connect(this.room.sum); return { far, conv, out }; });
     const [old, next] = this.pair, buf = new AudioBuffer({ length: ir[0].length, numberOfChannels: 2, sampleRate: RATE }); buf.copyToChannel(ir[0], 0); buf.copyToChannel(ir[1], 1); next.far.delayTime.value = wait / RATE; next.conv.buffer = buf;
     const a = now + (first ? .045 : .01), b = a + (first ? .055 : .016), fade = (p, x, y) => { p.cancelScheduledValues(0); p.setValueAtTime(x, now); p.setValueAtTime(x, a); p.linearRampToValueAtTime(y, b); };
-    fade(next.out.gain, 0, 1); if (!first) fade(old.out.gain, 1, 0); this.pair.reverse(); this.free = b + .002; this.turned = head; return true;
+    fade(next.out.gain, 0, 1); if (!first) fade(old.out.gain, 1, 0); this.pair.reverse(); this.idle = b + .002; this.turned = head; return true;
   }
   unturn() {
-    const p = this.pair; if (!p) return; this.pair = null; const c = this.room.ctx, a = Math.max(c.currentTime + .045, this.free || 0), g = p[0].out.gain; g.setValueAtTime(1, a); g.linearRampToValueAtTime(0, a + .055); this.free = 0; setTimeout(() => this.dropPair(p), 400);
+    const p = this.pair; if (!p) return; this.pair = null; const c = this.room.ctx, a = Math.max(c.currentTime + .045, this.idle || 0), g = p[0].out.gain; g.setValueAtTime(1, a); g.linearRampToValueAtTime(0, a + .055); this.idle = 0; setTimeout(() => this.dropPair(p), 400);
   }
   dropPair(p) { for (const q of p) { try { this.vol.disconnect(q.far); } catch { /* the speaker is gone already */ } q.far.disconnect(); q.conv.disconnect(); q.out.disconnect(); } }
   // The same for real speakers: only the shares change.
@@ -150,13 +150,13 @@ export class Room {
   // Bring the whole graph in line with the setup. Cheap when little has changed.
   update(state, t = 0) {
     state = this.state = this.real ? state : bare(state); const { room, listener: me, speakers, song, phones } = state;
-    const { vocals: v, bassline: b = 0, drums: d, instruments: i, ambience: a } = song, bal = state.channels ? [i, i, v, b + 10, a, a, d, d] : [v, b, d, d, i, i, a, a];      // the rumble channel is recorded 10 dB low on purpose
+    const { vocals: v, bassline: b = 0, drums: d, instruments: i, ambience: a } = song, bal = state.channels ? [i, i, v, b + 6, a, a, d, d] : [v, b, d, d, i, i, a, a];      // the rumble channel is recorded low on purpose. A receiver adds 10 dB, which is too much on headphones
     const fold = FOLD[state.channels ? 1 : 0]; if (this.folded !== fold) { this.folded = fold; this.fold.forEach((n, k) => { n.gain.value = fold[k]; }); } this.balance.forEach((n, i) => this.ramp(n.gain, dB(bal[i])));
     this.ramp(this.bass.gain, song.bass); this.ramp(this.presence.gain, song.clarity);
     const fc = Math.min(18500, song.cutoff || 15000), shift = Math.min(6000, fc * .36); this.ramp(this.hxTone.frequency, shift); this.hxIn.forEach((n, i) => { this.ramp(n.frequency, fc - shift); n.Q.value = Q4[i]; }); this.hxOut.forEach((n, i) => { this.ramp(n.frequency, fc * .985); n.Q.value = Q8[i]; }); this.ramp(this.hx.gain, song.highs / 100 * 2.4);
     const seen = new Set(speakers.map(s => s.id)); for (const [id, sp] of this.speakers) if (!seen.has(id)) { sp.free(); this.speakers.delete(id); }
     const solo = speakers.some(s => s.solo), T = .02;
-    for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T, state.plain); }
+    for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol + punchOf(s)), T, state.plain); }
     this.tick(t);
     if (this.real) { this.ramp(this.volume.gain, this.live ? (state.volume / 100) ** 2 : 1); this.ramp(this.wet.gain, state.compare ? 0 : 1, .03); this.ramp(this.dry.gain, state.compare ? 1 : 0, .03); this.started = true; return; }
     const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo, room.modes, room.items, room.raw]);
@@ -223,16 +223,20 @@ const loudness = async (buf, real) => {      // roughly how loud it sounds, igno
 };
 // How the setup colours the sound, as a correction for state.autoTone. Without a room all of it goes. A room is left as it is, because that is
 // what the room sounds like, unless you ask for the original tone (trueTone), which takes out most of it. Speakers are taken as perfect here, so a radio keeps sounding like a radio.
+//
+// Only the extra low end that a room and many speakers pile up is always taken out, measured with the speakers you really have.
+// It never adds bass, and what you do with the volumes, the equalisers and the tone settings stays audible.
 export async function matchTone(song, state, ears) {
-  if (!(state.raw || state.trueTone) || !state.speakers.length || missingParts(state).length) return null; const length = Math.min(5, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0)), flat = { vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0, bass: 0, clarity: 0, highs: 0 };
-  const st = { ...plain({ ...state, speakers: state.speakers.map(s => ({ ...s, solo: false, mute: false, vol: 0, autoAim: true, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
-  const go = async compare => { const b = await render(song, st, ears, null, { from, length, compare }); return rangesOf([b.getChannelData(0), b.getChannelData(1)]); }, [got, want] = await Promise.all([go(false), song.dryRanges || go(true)]); song.dryRanges = want; return toneFor(got, want, state.raw ? 1 : .65);
+  if (!state.speakers.length || missingParts(state).length) return null; const whole = state.raw || state.trueTone, length = Math.min(5, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0)), flat = { vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0, bass: 0, clarity: 0, highs: 0 };
+  const even = { ...state, speakers: state.speakers.map(s => ({ ...s, solo: false, mute: false, vol: 0, autoAim: true, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }, st = { ...(whole ? plain(even) : even), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
+  const go = async compare => { const b = await render(song, st, ears, null, { from, length, compare }); return rangesOf([b.getChannelData(0), b.getChannelData(1)]); }, [got, want] = await Promise.all([go(false), song.dryRanges || go(true)]); song.dryRanges = want; return whole ? toneFor(got, want, state.raw ? 1 : .65) : lessBass(got, want);
 }
 // How much louder or quieter the setup should be than the original song: speakers further away than usual for the room are quieter,
 // by the same rule as each speaker, and turning all of them down makes everything quieter. Without this the levelling below would undo both.
-export function nearness(state) {
+const FULL = 3; export function nearness(state) {
   const { room, listener, speakers } = bare(state), list = speakers.filter(s => s.type !== 'sub'), usual = Math.max(1.3, .35 * Math.min(room.w, room.d)); if (!list.length) return 1;
-  const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : ((usual / Math.max(.3, bearing(s, listener).r)) ** LAW * dB(s.vol)) ** 2), 0) / list.length); return Math.min(2, Math.max(.1, g));
+  // Added up over all speakers, so more and bigger ones are louder. A full surround setup is as loud as the song itself.
+  const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : ((usual / Math.max(.3, bearing(s, listener).r)) ** LAW * dB(s.vol + powerOf(s))) ** 2), 0) / FULL); return Math.min(1.6, Math.max(.03, g));
 }
 // The gain that makes the room exactly as loud as the original song, judged on its loudest few seconds.
 export async function matchLoudness(song, state, ears, headphones, real = 0) {
