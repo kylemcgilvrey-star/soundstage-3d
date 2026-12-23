@@ -30,6 +30,7 @@ jobs:
           ./test/windows-device.ps1 -trustOnly
           node test/windows-game.mjs
       - name: Try live mode with that device
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
         shell: pwsh
         run: |
