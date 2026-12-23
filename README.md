@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.7.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.8.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -38,6 +38,10 @@ Set the exact size in feet or metres, choose what each surface is made of, and a
 
 `head-worker.js` finds the face in the camera picture with MediaPipe's face landmarker, on this PC only, and `head.js` turns that into how far the head is turned from its resting position. While it is on, `engine.js` splits each speaker into its straight sound, redone for every camera picture, and its echoes, which follow a little later. The window is blocked from going online, which also stops MediaPipe from reporting usage. `test/app-head.mjs` plays a drawn head turning by known angles as the camera. Headphones only. The camera is opened by its exact id: a mere preference let the browser hand over another one, such as a phone camera app's empty picture. `test/app-camera.mjs` checks that, and that a speaker moves from ear to ear as the head turns in live mode.
 
+## Without the room, and keeping the tone true
+
+"Room simulation" off (`bare` in `engine.js`) leaves out echoes, furniture and what each speaker model adds, and lines the speakers up in time. Their directions stay. `tone.js` compares the processed sound with the original in half-octave steps and takes the broad difference out again: all of it without a room, 65% with one, so rooms still differ. Speakers count as perfect in that comparison, so a radio stays a radio. `test/app-tone.mjs` prints the deviation for each ready-made setup and `test/app-raw.mjs` checks that nothing follows the sound.
+
 ## The picture and the explanations
 
 `scene.js` draws the room, `textures.js` makes its materials in code, and `picture.js` adds soft shading and film-like colour. Graphics on Automatic drops to Light by itself on a slow PC. `help.js` holds what every setting does; `test/app-explain.mjs` fails if a setting has no explanation.
@@ -48,7 +52,7 @@ Set the exact size in feet or metres, choose what each surface is made of, and a
 
 ## 7.1 from games, and hearing only the processed sound
 
-`surround/surround.cpp` is a small Windows helper. While "7.1 games" or "Live PC sound" is on, the Windows default output is VB-CABLE, a silent virtual device (set to 7.1 for games, stereo for live), the helper records it, and the app plays the result on the real headphones. The earlier output and format are put back on stop, on exit, or at the next start after a crash. `renderer/js/game.js` evens out the two sound clocks and spreads stereo sources. `test/fake-surround.mjs` stands in for the helper on Linux; `test/windows-game.mjs` checks the real thing.
+`surround/surround.cpp` is a small Windows helper. While "7.1 games" or "Live PC sound" is on, the Windows default output is VB-CABLE, a silent virtual device (set to 7.1 for games, stereo for live), the helper records it, and the app plays the result on the real headphones. The Games tab also names a game that started too early and so still plays elsewhere (`players` in the helper). BeamNG.drive needs this: it has no 7.1 setting and picks its output once, at launch. The earlier output and format are put back on stop, on exit, or at the next start after a crash. `renderer/js/game.js` evens out the two sound clocks and spreads stereo sources. `test/fake-surround.mjs` stands in for the helper on Linux; `test/windows-game.mjs` checks the real thing.
 
 VB-CABLE is made by VB-Audio (vb-cable.com) and is donationware. It is included unchanged and only installed when asked for.
 

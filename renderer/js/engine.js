@@ -1,12 +1,11 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
 import { trace, drawIR, directIR, tailIR, bearing, RATE, REF, LAW } from './brir.js';
 import { apart } from './head.js'; import { responseOf, spillOf } from './speakers.js';
-import { partsOf } from './feeds.js';
+import { partsOf, missingParts } from './feeds.js'; import { rangesOf, toneFor, toneFilter } from './tone.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
 export const BANDS = [[90, 'lowshelf'], [350, 'peaking'], [1200, 'peaking'], [3800, 'peaking'], [9000, 'highshelf']];
 const Q8 = [-5.85, -4.43, -.91, 8.17], Q4 = [-5.33, 2.32];      // in dB: two filters with these make one flat, steep 24 dB-per-octave slope
-const softClip = (() => { const c = new Float32Array(8193), f = x => { const a = Math.abs(x); return Math.sign(x) * (a < .85 ? a : .85 + .14 * Math.tanh((a - .85) / .14)); }; for (let i = 0; i < 8193; i++) c[i] = f((i / 4096 - 1) * 2); return c; })();
 
 // Where a moving speaker is at a given moment of the song.
 export function poseAt(s, t, me, room) {
@@ -39,6 +38,13 @@ const LFE = dB(-10);      // receivers play this channel 10 dB louder than the r
 // a game's channels are folded down the way Windows and televisions do it.
 const FOLD = [[1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], [1, 0, 0, 1, .707, .707, 0, 0, .707, 0, 0, .707, .707, 0, 0, .707]];
 
+// The setup with the room taken away, for hearing only the processed sound: no echoes, no furniture in the way and speakers that add
+// nothing of their own. They still sit where you put them. A subwoofer that only repeats the others' bass is left out, because they now play it in full.
+const plain = state => {
+  const { speakers } = state, low = state.channels ? 3 : 1, bassy = speakers.some(s => s.type !== 'sub' && !s.mute && partsOf(s)[low] > .3);
+  return { ...state, plain: true, speakers: bassy ? speakers.map(s => s.type === 'sub' && !s.solo ? { ...s, mute: true } : s) : speakers };
+};
+export const bare = state => state.raw ? { ...plain(state), room: { ...state.room, echo: 0, modes: 0, items: [], raw: true } } : state;
 const moving = s => s.motion && s.motion.kind !== 'still';
 
 class Speaker {
@@ -53,10 +59,10 @@ class Speaker {
     this.chain = [this.sum, ...this.hp, ...this.lp, ...this.shape, ...this.eq, this.lag, this.vol]; this.chain.reduce((a, b) => (a.connect(b), b));
     this.wash = g(1); this.dull = new BiquadFilterNode(c, { type: 'highshelf', frequency: 2500 }); this.spill = 1; if (!room.real) { this.vol.connect(this.dull).connect(this.wash); this.wash.connect(room.send); } if (this.meter) this.vol.connect(this.meter);
   }
-  set(s, mix, gain, T) {
+  set(s, mix, gain, T, plain) {
     const c = this.room.ctx, to = (p, v) => this.fresh ? p.setTargetAtTime(v, c.currentTime, T) : (p.value = v), nyq = c.sampleRate / 2 - 100;
     this.feeds.forEach((n, i) => to(n.gain, mix[i]));
-    const all = responseOf(s); [...this.hp, ...this.lp, ...this.shape].forEach((n, i) => { const [type, hz, q, gain] = all[i]; if (n.type !== type) n.type = type; to(n.frequency, Math.min(nyq, hz)); to(n.Q, q); to(n.gain, gain); });
+    const all = responseOf(s, plain); [...this.hp, ...this.lp, ...this.shape].forEach((n, i) => { const [type, hz, q, gain] = all[i]; if (n.type !== type) n.type = type; to(n.frequency, Math.min(nyq, hz)); to(n.Q, q); to(n.gain, gain); });
     const [spill, dull] = spillOf(s); this.spill = spill; to(this.dull.gain, dull);
     this.eq.forEach((n, i) => to(n.gain, s.eq[i]));
     to(this.lag.delayTime, s.delay / 1000); to(this.vol.gain, gain * (s.flip ? -1 : 1)); this.fresh = true;
@@ -113,12 +119,12 @@ export class Room {
     const s1 = new ChannelSplitterNode(ctx, { numberOfOutputs: 8 }), m1 = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); this.input.connect(s1);
     this.fold = Array.from({ length: 16 }, (_, i) => { const n = g(0); s1.connect(n, i >> 1); n.connect(m1, 0, i & 1); return n; });
     this.dry = g(0); this.wet = g(1); this.auto = g(1); m1.connect(this.dry);
-    if (!real) this.sum.connect(this.auto).connect(this.wet);
+    if (!real) { this.sum.connect(this.auto); this.tones = []; this.setTone(null); }
     if (real) return this.realOut(m1, live, limiter);
     // --- headphones and output
     this.pre = g(); this.corr = Array.from({ length: 10 }, () => f('peaking', 1000, 1)); this.tilt = [f('lowshelf', 110), f('highshelf', 7000)]; this.master = g(HEADROOM); this.volume = g();
     const mix = g(); this.dry.connect(mix); this.wet.connect(mix); const tail = [mix, this.pre, ...this.corr, ...this.tilt, this.master];
-    if (limiter) { this.comp = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: .002, release: .12 }); const undo = g(.82), half = g(.5); tail.push(this.comp, undo, half, new WaveShaperNode(ctx, { curve: softClip })); }
+    if (limiter) tail.push(new AudioWorkletNode(ctx, 'limiter', { channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2], processorOptions: { channels: 2 } }));      // looks ahead, so peaks are turned down without being bent
     tail.push(this.volume); this.out = tail.reduce((a, b) => (a.connect(b), b));
     if (live) { this.scope = [0, 1].map(() => new AnalyserNode(ctx, { fftSize: 1024 })); const sp = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 }); this.out.connect(sp); this.scope.forEach((a, i) => sp.connect(a, i)); }
   }
@@ -133,17 +139,18 @@ export class Room {
   ramp(p, v, T = .02) { if (this.started) p.setTargetAtTime(v, this.ctx.currentTime, T); else p.value = v; }
   // Bring the whole graph in line with the setup. Cheap when little has changed.
   update(state, t = 0) {
-    this.state = state; const { room, listener: me, speakers, song, phones } = state;
+    state = this.state = this.real ? state : bare(state); const { room, listener: me, speakers, song, phones } = state;
     const { vocals: v, bassline: b = 0, drums: d, instruments: i, ambience: a } = song, bal = state.channels ? [i, i, v, b + 10, a, a, d, d] : [v, b, d, d, i, i, a, a];      // the rumble channel is recorded 10 dB low on purpose
     const fold = FOLD[state.channels ? 1 : 0]; if (this.folded !== fold) { this.folded = fold; this.fold.forEach((n, k) => { n.gain.value = fold[k]; }); } this.balance.forEach((n, i) => this.ramp(n.gain, dB(bal[i])));
     this.ramp(this.bass.gain, song.bass); this.ramp(this.presence.gain, song.clarity);
     const fc = Math.min(18500, song.cutoff || 15000), shift = Math.min(6000, fc * .36); this.ramp(this.hxTone.frequency, shift); this.hxIn.forEach((n, i) => { this.ramp(n.frequency, fc - shift); n.Q.value = Q4[i]; }); this.hxOut.forEach((n, i) => { this.ramp(n.frequency, fc * .985); n.Q.value = Q8[i]; }); this.ramp(this.hx.gain, song.highs / 100 * 2.4);
     const seen = new Set(speakers.map(s => s.id)); for (const [id, sp] of this.speakers) if (!seen.has(id)) { sp.free(); this.speakers.delete(id); }
     const solo = speakers.some(s => s.solo), T = .02;
-    for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T); }
+    for (const s of speakers) { let n = this.speakers.get(s.id); if (!n) this.speakers.set(s.id, n = new Speaker(this, s.id)); n.set(s, partsOf(s), s.mute || (solo && !s.solo) ? 0 : dB(s.vol), T, state.plain); }
     this.tick(t);
     if (this.real) { this.ramp(this.volume.gain, this.live ? (state.volume / 100) ** 2 : 1); this.ramp(this.wet.gain, state.compare ? 0 : 1, .03); this.ramp(this.dry.gain, state.compare ? 1 : 0, .03); this.started = true; return; }
-    const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo, room.modes, room.items]);
+    const tk = JSON.stringify([room.w, room.d, room.h, room.left, room.right, room.floor, room.ceiling, room.front, room.back, room.echo, room.modes, room.items, room.raw]);
+    if ((state.autoTone || null) !== this.toneSet) this.setTone(state.autoTone || null);
     if (tk !== this.tailKey) { this.tailKey = tk; this.setTail(tailIR(room)); }
     const hp = phones.fix ? this.headphones?.[phones.model] : null; this.ramp(this.pre.gain, dB(hp ? Math.max(hp.pre, -9) : 0));
     this.corr.forEach((n, i) => { const b = hp?.f?.[i]; if (b) { n.type = b[0]; n.frequency.value = b[1]; n.Q.value = b[3]; } this.ramp(n.gain, b ? b[2] : 0); });
@@ -178,12 +185,18 @@ export class Room {
     if (this.started) { out.gain.setTargetAtTime(1, c.currentTime + .05, .08); for (const o of this.tails) { o.out.gain.cancelScheduledValues(0); o.out.gain.setTargetAtTime(0, c.currentTime + .05, .08); } const old = this.tails; setTimeout(() => old.forEach(o => { this.send.disconnect(o.conv); o.conv.disconnect(); o.out.disconnect(); }), 900); this.tails = []; }
     this.tails.push({ conv, out });
   }
+  // The automatic tone correction. The old and new one fade into each other.
+  setTone(tone) {
+    this.toneSet = tone; if (this.tones.length && String(tone) === this.toneKey) return; this.toneKey = String(tone); const c = this.ctx, ir = tone ? toneFilter(tone) : Float32Array.of(1), buf = new AudioBuffer({ length: ir.length, numberOfChannels: 1, sampleRate: RATE }); buf.copyToChannel(ir, 0);
+    const conv = new ConvolverNode(c, { disableNormalization: true, buffer: buf }), out = new GainNode(c, { gain: this.started ? 0 : 1 }), old = this.tones; this.auto.connect(conv).connect(out).connect(this.wet); this.tones = [{ conv, out }];
+    const drop = () => old.forEach(o => { this.auto.disconnect(o.conv); o.conv.disconnect(); o.out.disconnect(); }); if (!this.started) return drop(); const a = c.currentTime + .06, b = a + .12; out.gain.setValueAtTime(0, a); out.gain.linearRampToValueAtTime(1, b); for (const o of old) { o.out.gain.cancelScheduledValues(0); o.out.gain.setValueAtTime(1, a); o.out.gain.linearRampToValueAtTime(0, b); } setTimeout(drop, 600);
+  }
   setEars(e) { this.ears = e; for (const s of this.speakers.values()) s.key = ''; }
 }
 
 // Renders part of the song through a setup, faster than real time.
 export async function render(song, state, ears, headphones, { from = 0, length = song.duration, tail = 0, limiter = false, onProgress, compare = false, cancelled, real = 0 } = {}) {
-  const frames = Math.ceil((length + tail) * RATE), ctx = new OfflineAudioContext(real || 2, frames, RATE); if (real) { ctx.destination.channelInterpretation = 'discrete'; if (limiter) await ctx.audioWorklet.addModule(new URL('./live-worklet.js', import.meta.url)); } const room = new Room(ctx, ears, { limiter, real }); room.headphones = headphones;
+  const frames = Math.ceil((length + tail) * RATE), ctx = new OfflineAudioContext(real || 2, frames, RATE); if (real) { ctx.destination.channelInterpretation = 'discrete'; } if (limiter) await ctx.audioWorklet.addModule(new URL('./live-worklet.js', import.meta.url)); const room = new Room(ctx, ears, { limiter, real }); room.headphones = headphones;
   room.update({ ...state, compare }, from); if (compare === false && state.autoGain) room.auto.gain.value = state.autoGain;
   const src = new AudioBufferSourceNode(ctx, { buffer: song.layers }); src.connect(room.input); room.out.connect(ctx.destination); src.start(0, from, length);
   const step = room.anyMoving ? .1 : 1;
@@ -198,6 +211,13 @@ const loudness = async (buf, real) => {      // roughly how loud it sounds, igno
   const c = new OfflineAudioContext(buf.numberOfChannels, buf.length, RATE), s = new AudioBufferSourceNode(c, { buffer: buf }), a = new BiquadFilterNode(c, { type: 'highpass', frequency: 60 }), b = new BiquadFilterNode(c, { type: 'highshelf', frequency: 1700, gain: 4 });
   s.connect(a).connect(b).connect(c.destination); s.start(); const o = await c.startRendering(); let e = 0; for (let ch = 0; ch < o.numberOfChannels; ch++) { if (real && ch === 3) continue; const d = o.getChannelData(ch); for (let i = 4800; i < d.length; i++) e += d[i] * d[i]; } return Math.sqrt(e / (2 * o.length)) + 1e-9;
 };
+// How the setup colours the sound, as a correction for state.autoTone. Without a room all of it goes. With one, part of it stays, because
+// that is what the room sounds like. Speakers are taken as perfect here, so a radio keeps sounding like a radio.
+export async function matchTone(song, state, ears) {
+  if (!state.speakers.length || missingParts(state).length) return null; const length = Math.min(5, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0)), flat = { vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0, bass: 0, clarity: 0, highs: 0 };
+  const st = { ...plain({ ...state, speakers: state.speakers.map(s => ({ ...s, solo: false, mute: false, vol: 0, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
+  const go = async compare => { const b = await render(song, st, ears, null, { from, length, compare }); return rangesOf([b.getChannelData(0), b.getChannelData(1)]); }, [got, want] = await Promise.all([go(false), song.dryRanges || go(true)]); song.dryRanges = want; return toneFor(got, want, state.raw ? 1 : .65);
+}
 // The gain that makes the room exactly as loud as the original song, judged on its loudest few seconds.
 export async function matchLoudness(song, state, ears, headphones, real = 0) {
   const length = Math.min(4, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0));

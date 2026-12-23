@@ -7,6 +7,7 @@
 //   roles                     the default outputs and microphones, as JSON
 //   role <id> <0, 1 or 2>     gives a device one of those roles back
 //   default <id>              makes it the Windows default
+//   players                   which programs have sound open, and on which output, as JSON lines
 //   capture <id>              a JSON line, then 32-bit float samples until stdin closes; the device's volume goes to stderr
 //   tone <id>                 a short sound from each channel in turn, played the way a game would
 //   install <setup.exe>       runs the virtual device's own installer, with the Windows permission prompt
@@ -17,6 +18,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <endpointvolume.h>
+#include <audiopolicy.h>
 #include <mmreg.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -76,6 +78,21 @@ static int list() {
   } return 0;
 }
 
+static std::string programOf(DWORD pid) { std::string name; HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (!h) return name; wchar_t path[1024]; DWORD n = 1024; if (QueryFullProcessImageNameW(h, 0, path, &n)) { const wchar_t *cut = wcsrchr(path, L'\\'); name = utf8(cut ? cut + 1 : path); } CloseHandle(h); return name; }
+static int players() {
+  IMMDeviceEnumerator *e = devices(); if (!e) return fail("Finding sound devices", E_FAIL); IMMDeviceCollection *all = nullptr; HRESULT hr = e->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &all); if (FAILED(hr)) return fail("Listing sound devices", hr); UINT n = 0; all->GetCount(&n);
+  for (UINT i = 0; i < n; i++) {
+    IMMDevice *d = nullptr; LPWSTR id = nullptr; if (FAILED(all->Item(i, &d))) continue; IAudioSessionManager2 *m = nullptr; IAudioSessionEnumerator *list = nullptr; int count = 0;
+    if (SUCCEEDED(d->GetId(&id)) && SUCCEEDED(d->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void **)&m)) && SUCCEEDED(m->GetSessionEnumerator(&list))) list->GetCount(&count);
+    for (int k = 0; k < count; k++) {
+      IAudioSessionControl *c = nullptr; IAudioSessionControl2 *c2 = nullptr; if (FAILED(list->GetSession(k, &c))) continue;
+      if (SUCCEEDED(c->QueryInterface(__uuidof(IAudioSessionControl2), (void **)&c2))) { DWORD pid = 0; AudioSessionState state = AudioSessionStateExpired; c2->GetProcessId(&pid); c2->GetState(&state); if (pid && state != AudioSessionStateExpired && c2->IsSystemSoundsSession() != S_OK) { std::string name = programOf(pid); if (!name.empty()) printf("{\"device\":%s,\"name\":%s,\"active\":%s}\n", json(utf8(id)).c_str(), json(name).c_str(), state == AudioSessionStateActive ? "true" : "false"); } c2->Release(); }
+      c->Release();
+    }
+    if (list) list->Release(); if (m) m->Release(); if (id) CoTaskMemFree(id); d->Release();
+  } return 0;
+}
+
 static void tellSpeakers(IPolicyConfig *p, PCWSTR id, DWORD mask) {      // what games see when they ask which speakers are connected
   PROPVARIANT v; PropVariantInit(&v); v.vt = VT_UI4; v.ulVal = mask; p->SetPropertyValue(id, 0, SPEAKERS, &v); v.ulVal = mask & ~8u; p->SetPropertyValue(id, 0, FULLRANGE, &v);
 }
@@ -129,7 +146,7 @@ static int installNow(PCWSTR file) {
 
 int main() {
   int n = 0; wchar_t **a = CommandLineToArgvW(GetCommandLineW(), &n); CoInitializeEx(nullptr, COINIT_MULTITHREADED); std::wstring what = n > 1 ? a[1] : L"";
-  if (what == L"list") return list(); if (what == L"roles") return roles(); if (n > 3 && what == L"role") return setRole(a[2], _wtoi(a[3])); if (n > 2 && what == L"set71") return setFormat(a[2], 8, MASK71, 24, 48000); if (n > 6 && what == L"format") return setFormat(a[2], _wtoi(a[3]), wcstoul(a[4], nullptr, 10), _wtoi(a[5]), _wtoi(a[6]));
+  if (what == L"list") return list(); if (what == L"roles") return roles(); if (what == L"players") return players(); if (n > 3 && what == L"role") return setRole(a[2], _wtoi(a[3])); if (n > 2 && what == L"set71") return setFormat(a[2], 8, MASK71, 24, 48000); if (n > 6 && what == L"format") return setFormat(a[2], _wtoi(a[3]), wcstoul(a[4], nullptr, 10), _wtoi(a[5]), _wtoi(a[6]));
   if (n > 3 && what == L"volume") return setVolume(a[2], (float)_wtof(a[3])); if (n > 2 && what == L"default") return setDefault(a[2]); if (n > 2 && what == L"capture") return capture(a[2]); if (n > 2 && what == L"tone") return tone(a[2]); if (n > 2 && what == L"install") return install(a[2]); if (n > 2 && what == L"install-now") return installNow(a[2]);
   fprintf(stderr, "Unknown request.\n"); return 2;
 }

@@ -96,7 +96,7 @@ on('gameOn', async (wide = true) => {      // wide: 7.1 for games. Otherwise pla
   await fs.writeFile(noteFile(), JSON.stringify({ device: d.id, was: was && was.id !== d.id ? was.id : null, format: { channels: d.channels, mask: d.mask, bits: d.bits, rate: d.rate } }));
   try {
     await (wide ? ask('set71', d.id) : ask('format', d.id, '2', '3', '24', '48000')); await ask('volume', d.id, '1'); await ask('default', d.id); const now = virtual(lines(await ask('list')));
-    const child = spawn(helper(), ['capture', d.id], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), { port1, port2 } = new MessageChannelMain(), me = { child, port: port1 }; let said = '';
+    const child = spawn(helper(), ['capture', d.id], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), { port1, port2 } = new MessageChannelMain(), me = { child, port: port1, id: d.id }; let said = '';
     const format = await new Promise((ok, no) => {
       let head = Buffer.alloc(0), going = false, rest = Buffer.alloc(0); const step = { size: 0 }, late = setTimeout(() => no(new Error('The virtual device did not answer.')), 8000);
       child.stdout.on('data', b => {
@@ -110,6 +110,7 @@ on('gameOn', async (wide = true) => {      // wide: 7.1 for games. Otherwise pla
   } catch (e) { stopGame(); throw e; }
 });
 on('gameOff', () => stopGame());
+on('gamePlayers', async () => { const id = game?.id, all = game ? lines(await ask('players')) : []; return all.map(p => ({ name: p.name, active: p.active, here: p.device === id })); });
 on('gameTone', async () => { const d = virtual(lines(await ask('list'))); if (d) await ask('tone', d.id); });
 // Adding a sound device makes Windows switch to it, for speakers and microphone alike. That is undone straight away.
 on('gameInstall', async () => {

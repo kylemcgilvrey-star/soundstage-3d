@@ -32,8 +32,10 @@ export const boxesFor = type => ({ sub: ['ported', 'sealed', 'radiator', 'bandpa
 export function stock(type, box) { const t = TYPES[type]; box = boxesFor(type).includes(box) ? box : t.box; return { box, hp: Math.max(21, Math.round(t.hp * BOXES[box].deep / BOXES[t.box].deep)), lp: t.lp, width: t.width }; }
 
 // Everything that shapes a speaker's tone straight ahead, as eight filters: [type, Hz, Q, dB]. Q for the first four is in dB.
-export function responseOf(s) {
+// plain: a perfect speaker instead, which adds nothing. A subwoofer still only plays its own range.
+export function responseOf(s, plain = false) {
   const t = TYPES[s.type] || TYPES.monitor, b = BOXES[s.box] || BOXES[t.box], off = ['peaking', 1000, 1, 0], out = [];
+  if (plain) return Array.from({ length: 8 }, (_, i) => s.type === 'sub' && (i === 2 || i === 3) ? ['lowpass', s.lp, BUTTER[i - 2], 0] : off);
   for (const i of [0, 1]) { const h = b.hp[i]; out.push(s.hp <= 20 || !h ? ['highpass', 5, BUTTER[i], 0] : ['highpass', Math.max(5, s.hp * h[0]), h[1], 0]); }
   for (const i of [0, 1]) out.push(['lowpass', s.lp >= 20000 ? 23900 : s.lp, BUTTER[i], 0]);
   const more = [...t.shape.map(([k, f, g, q]) => [k, f, q, g]), ...(b.shape || []).map(([k, f, g, q]) => [k, f * s.hp, q, s.hp <= 20 ? 0 : g]), ...(b.peak ? [['peaking', Math.sqrt(Math.max(20, s.hp) * Math.min(s.lp, 200)), .9, b.peak]] : [])];

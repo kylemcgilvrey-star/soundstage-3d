@@ -102,6 +102,8 @@ export function paths(room, me, pos, order = 2) {
 // Every way the sound gets from a speaker to your seat, and how loud each is. This is the slow part, and turning your head
 // doesn't change it. drawIR then makes it into what each ear hears.
 export function trace(ears, room, me, s, pos) {
+  // Without a room there is only the way straight to you, untouched. Every speaker's sound arrives together, which keeps shared notes sharp.
+  if (room.raw) { const b = bearing(pos, me), g = (REF / Math.max(.3, b.r)) ** LAW; return { list: [{ r: b.r, at: REF, dx: b.dx, dy: b.dy, dz: b.dz, lo: g, mid: g, hi: g, direct: true, poles: [0, 0] }], bass: null }; }
   const bass = room.echo > 0 && room.modes > 0 ? bassIR(ears, room, me, pos) : null, list = [], aim = aimOf(s, pos, me), { taps } = ears, pattern = patternOf(s), poles = [pattern.low, pattern.high].map(f => Math.exp(-2 * Math.PI * f / RATE)); if (bass && pattern.dipole) for (let i = 0; i < bass.length; i++) bass[i] *= .58;
   const echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), near0 = (REF / r0) ** LAW, tilt = (r0 / REF) ** (1 - LAW);
   const { boxes, patches } = solids(room), full = boxes.length + patches.length > 0, all = paths(room, me, pos, echo > 0 ? 2 : 0); if (echo > 0 && boxes.length) for (const q of bounces(boxes, me, pos)) all.push({ ...q.image, hits: ['item'], q });
@@ -125,7 +127,7 @@ export function trace(ears, room, me, s, pos) {
 // part 'echo' leaves out the straight path, which directIR then makes on its own, because that is quick enough to follow a head.
 export function drawIR(ears, { list, bass }, yaw, headSize = 1, head = null, part = 'all') {
   const len = Math.max(IR_LEN, bass?.length || 0), L = new Float32Array(len), R = new Float32Array(len);
-  for (const p of list) if (part === 'all' || !p.direct) addPath(ears, p, yaw, headSize, head, [L, R], IR_LEN, p.r / SPEED * RATE + 24);
+  for (const p of list) if (part === 'all' || !p.direct) addPath(ears, p, yaw, headSize, head, [L, R], IR_LEN, (p.at ?? p.r) / SPEED * RATE + 24);
   if (bass) for (let i = 0; i < bass.length; i++) { L[i] += bass[i]; R[i] += bass[i]; }
   return [L, R];
 }
@@ -133,7 +135,7 @@ export function drawIR(ears, { list, bass }, yaw, headSize = 1, head = null, par
 export const DIRECT_LEN = 384;
 export function directIR(ears, { list }, yaw, headSize = 1, head = null) {
   const L = new Float32Array(DIRECT_LEN), R = new Float32Array(DIRECT_LEN), p = list.find(p => p.direct); if (!p) return { ir: [L, R], wait: 0 };
-  const t = p.r / SPEED * RATE + 24, wait = Math.max(0, Math.floor(t) - 96); addPath(ears, p, yaw, headSize, head, [L, R], DIRECT_LEN, t - wait); return { ir: [L, R], wait };
+  const t = (p.at ?? p.r) / SPEED * RATE + 24, wait = Math.max(0, Math.floor(t) - 96); addPath(ears, p, yaw, headSize, head, [L, R], DIRECT_LEN, t - wait); return { ir: [L, R], wait };
 }
 function addPath(ears, p, yaw, headSize, head, outs, end, start) {
   const { taps } = ears, { r, lo, mid, hi } = p, [p1, p2] = p.poles, y = yaw * Math.PI / 180; let front = -p.dx * Math.sin(y) - p.dz * Math.cos(y), left = -p.dx * Math.cos(y) + p.dz * Math.sin(y), up = p.dy;
@@ -175,7 +177,7 @@ export function reverbTimes(room) {
 // The long tail after the early echoes, matched to the room's size and surfaces.
 export function tailIR(room) {
   const bands = reverbTimes(room), longest = Math.min(4, Math.max(...bands.map(b => b.t))), n = Math.max(2400, Math.round(longest * 1.1 * RATE));
-  const L = new Float32Array(n), R = new Float32Array(n); if (room.echo <= 0) return [L, R];
+  const L = new Float32Array(n), R = new Float32Array(n); if (room.echo <= 0) return [new Float32Array(128), new Float32Array(128)];
   let seed = 20231; const rnd = () => (seed = seed * 16807 % 2147483647) / 1073741823.5 - 1;
   const mfp = 4 * room.w * room.d * room.h / (2 * (room.w * room.d + room.w * room.h + room.d * room.h)) / SPEED, on = Math.min(.05, mfp * 1.2), full = Math.min(.12, mfp * 4);
   const pl = Math.exp(-2 * Math.PI * 450 / RATE), ph = Math.exp(-2 * Math.PI * 3500 / RATE);

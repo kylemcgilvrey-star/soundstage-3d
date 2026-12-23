@@ -1,0 +1,10 @@
+// How far the processed sound strays from the original, range by range, for the ready-made setups. In dB, with the loudness evened out.
+import assert from 'node:assert';
+export default async ({ app, p }) => {
+  for (const l of ['band', 's51', 's714', 'stereo', 'dome']) for (const raw of [true, false]) for (const tone of [false, true]) { const line = await app(async ([l, raw, tone]) => {
+    const E = await import('./js/engine.js'), { LAYOUTS } = await import('./js/setups.js'), A = __app, st = { ...structuredClone(A.S), ...LAYOUTS[l].make(), raw, autoGain: 1, autoTone: null, compare: false }, ears = A.ears.studio.tune({ strength: st.phones.strength / 100 }); if (tone) st.autoTone = await E.matchTone(A.song, st, ears); st.phones = { ...st.phones, fix: false, bass: 0, treble: 0 };
+    const opt = { from: A.song.loudest || 0, length: 6 }, one = async c => (await E.render(A.song, st, ears, {}, { ...opt, compare: c })), [wet, dry] = await Promise.all([one(false), one(true)]);
+    const bands = async b => { const { FFT } = await import('./js/dsp.js'), N = 8192, fft = new FFT(N), P = new Float64Array(N / 2); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i + N < d.length; i += N / 2) { const re = new Float64Array(N), im = new Float64Array(N); for (let k = 0; k < N; k++) re[k] = d[i + k] * (.5 - .5 * Math.cos(2 * Math.PI * k / N)); fft.run(re, im); for (let k = 1; k < N / 2; k++) P[k] += re[k] ** 2 + im[k] ** 2; } } const o = []; for (let f = 40; f < 17000; f *= 2 ** .5) { let s = 1e-12; for (let k = Math.round(f / 2 ** .25 * N / 48000); k < f * 2 ** .25 * N / 48000; k++) s += P[k]; o.push(10 * Math.log10(s)); } return o; };
+    const [a, b] = [await bands(wet), await bands(dry)], d = a.map((v, i) => v - b[i]), m = d.slice(4, 14).reduce((x, y) => x + y) / 10; return d.map(v => (v - m).toFixed(1)).join(' ');
+  }, [l, raw, tone]); console.log(l.padEnd(7), tone ? 'corrected' : 'untouched', raw ? 'raw ' : 'room', line); const off = Math.max(...line.split(' ').slice(1).map(v => Math.abs(v))); if (tone && raw) assert(off < 2, l + ' is ' + off + ' dB off'); }
+};
