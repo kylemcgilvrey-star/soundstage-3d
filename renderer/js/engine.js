@@ -1,5 +1,6 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
-import { speakerIR, tailIR, bearing, RATE, REF, LAW } from './brir.js';
+import { trace, drawIR, directIR, tailIR, bearing, RATE, REF, LAW } from './brir.js';
+import { apart } from './head.js';
 import { partsOf } from './feeds.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
@@ -71,10 +72,23 @@ class Speaker {
     this.slots.push({ conv, out, full: this.slots.length ? b : now });
     while (this.slots.length > 1 && this.slots[0].end !== undefined && this.slots[0].end < now - .05) this.drop(this.slots.shift());
   }
+  // While your head is followed, the straight sound has two short filters of its own that take turns. Each new one is ready in
+  // about 10 ms, so it can keep up with a camera. Returns false if the last change is still fading in.
+  turn(head, state) {
+    const c = this.room.ctx, now = c.currentTime; if (now < (this.free || 0)) return false; const first = !this.pair, { ir, wait } = directIR(this.room.ears, this.tr, state.listener.yaw, state.phones.head / 100, head);
+    this.pair ||= [0, 1].map(() => { const far = new DelayNode(c, { maxDelayTime: .11, channelCount: 1, channelCountMode: 'explicit' }), conv = new ConvolverNode(c, { disableNormalization: true }), out = new GainNode(c, { gain: 0 }); this.vol.connect(far).connect(conv).connect(out).connect(this.room.sum); return { far, conv, out }; });
+    const [old, next] = this.pair, buf = new AudioBuffer({ length: ir[0].length, numberOfChannels: 2, sampleRate: RATE }); buf.copyToChannel(ir[0], 0); buf.copyToChannel(ir[1], 1); next.far.delayTime.value = wait / RATE; next.conv.buffer = buf;
+    const a = now + (first ? .045 : .01), b = a + (first ? .055 : .016), fade = (p, x, y) => { p.cancelScheduledValues(0); p.setValueAtTime(x, now); p.setValueAtTime(x, a); p.linearRampToValueAtTime(y, b); };
+    fade(next.out.gain, 0, 1); if (!first) fade(old.out.gain, 1, 0); this.pair.reverse(); this.free = b + .002; this.turned = head; return true;
+  }
+  unturn() {
+    const p = this.pair; if (!p) return; this.pair = null; const c = this.room.ctx, a = Math.max(c.currentTime + .045, this.free || 0), g = p[0].out.gain; g.setValueAtTime(1, a); g.linearRampToValueAtTime(0, a + .055); this.free = 0; setTimeout(() => this.dropPair(p), 400);
+  }
+  dropPair(p) { for (const q of p) { try { this.vol.disconnect(q.far); } catch { /* the speaker is gone already */ } q.far.disconnect(); q.conv.disconnect(); q.out.disconnect(); } }
   // The same for real speakers: only the shares change.
   send(gains) { const c = this.room.ctx; this.pan ||= gains.map((_, i) => { const n = new GainNode(c, { gain: 0, channelCount: 1, channelCountMode: 'explicit' }); this.vol.connect(n).connect(this.room.bus, 0, i); return n; }); this.pan.forEach((n, i) => { if (this.panned) n.gain.setTargetAtTime(gains[i], c.currentTime, .03); else n.gain.value = gains[i]; }); this.panned = true; }
   drop(s) { this.vol.disconnect(s.conv); s.conv.disconnect(); s.out.disconnect(); }
-  free() { this.wash.disconnect(); this.pan?.forEach(n => n.disconnect()); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); this.meter?.disconnect(); }
+  free() { this.wash.disconnect(); this.pan?.forEach(n => n.disconnect()); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); if (this.pair) this.dropPair(this.pair); this.meter?.disconnect(); }
 }
 
 export class Room {
@@ -137,14 +151,24 @@ export class Room {
   }
   // Re-place any speaker whose position, aim or surroundings changed. Called ten times a second while things move.
   tick(t) {
-    const state = this.state, { room, listener: me, speakers, phones } = state, base = JSON.stringify([room, me, phones.head, phones.ears, state.swapBack]);
+    this.clock = t; const state = this.state, { room, listener: me, speakers, phones } = state, base = JSON.stringify([room, me, phones.head, phones.ears, state.swapBack]);
     for (const s of speakers) {
       const p = poseAt(s, t, me, room), key = [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3), s.width, s.autoAim ? 'a' : s.yaw + '/' + s.pitch, base].join(), n = this.speakers.get(s.id);
       if (!n || n.key === key) continue;
       if (this.real) { n.key = key; const b = bearing(p, me), near = (REF / Math.max(.3, b.r)) ** LAW; n.send(s.type === 'sub' ? RECEIVER[this.real].map(([, a]) => a === null ? LFE * near : 0) : panTo(b.az, b.el, this.real, state.swapBack).map(v => v * near)); continue; }
       if (this.live && n.next > this.ctx.currentTime && n.slots.length) { this.pending = true; continue; }
-      n.key = key; n.next = this.ctx.currentTime + .09; const far = (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.place(speakerIR(this.ears, room, me, s, p, phones.head / 100));
+      n.key = key; n.next = this.ctx.currentTime + .09; const far = (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.tr = trace(this.ears, room, me, s, p);
+      n.place(drawIR(this.ears, n.tr, me.yaw, phones.head / 100, this.head, this.head ? 'echo' : 'all')); n.echoFor = this.head; if (this.head) { if (!n.turn(this.head, state)) n.turned = null; } else n.unturn();
     }
+  }
+  // How your head is turned, as a matrix from head.js, or null when it isn't followed. The straight sound of every speaker follows
+  // at once. Echoes are more work and matter less, so they catch up a few speakers at a time.
+  look(head) {
+    if (this.real) return; const was = this.head; this.head = head; if (!this.state) return;
+    if (!was !== !head) { for (const n of this.speakers.values()) { n.key = ''; n.next = 0; } this.tick(this.clock || 0); return; } if (!head) return;
+    const { listener: me, phones } = this.state, late = [], now = this.ctx.currentTime;
+    for (const n of this.speakers.values()) { if (!n.tr) continue; if (!n.turned || apart(n.turned, head) > .25) n.turn(head, this.state); if (n.echoFor && n.next <= now && apart(n.echoFor, head) > 2.5) late.push(n); }
+    for (const n of late.sort((a, b) => a.next - b.next).slice(0, Math.ceil(this.speakers.size / 4))) { n.next = now + .09; n.echoFor = head; n.place(drawIR(this.ears, n.tr, me.yaw, phones.head / 100, head, 'echo')); }
   }
   get anyMoving() { return this.state?.speakers.some(moving); }
   setTail(ir) {

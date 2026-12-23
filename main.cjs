@@ -16,9 +16,11 @@ app.whenReady().then(() => {
     const file = path.normalize(path.join(ui, decodeURIComponent(new URL(req.url).pathname)));
     return file.startsWith(ui + path.sep) ? net.fetch(pathToFileURL(file).toString()) : new Response('', { status: 403 });
   });
-  // "media" only lets the app list output devices by name; nothing is ever recorded.
+  // Nothing in the window goes online. This also keeps the parts made by others from reporting how they are used.
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_, done) => done({ cancel: true }));
+  // "media" lets the app list output devices by name, and open the camera for head tracking. Never the microphone.
   session.defaultSession.setPermissionCheckHandler((_, p) => ['media', 'speaker-selection', 'fullscreen', 'display-capture'].includes(p));
-  session.defaultSession.setPermissionRequestHandler((_, p, done) => done(['speaker-selection', 'fullscreen', 'display-capture'].includes(p)));
+  session.defaultSession.setPermissionRequestHandler((_, p, done, d) => done(p === 'media' ? !!d.requestingUrl?.startsWith('app://ui/') && !!d.mediaTypes?.length && d.mediaTypes.every(t => t === 'video') : ['speaker-selection', 'fullscreen', 'display-capture'].includes(p)));
   // Live mode: hand over the PC's sound. The picture is only this window, and the page drops it at once.
   session.defaultSession.setDisplayMediaRequestHandler((req, done) => done(req.frame?.url.startsWith('app://ui/') ? { video: req.frame, audio: 'loopback' } : {}));
   Menu.setApplicationMenu(null);
@@ -38,7 +40,9 @@ app.on('window-all-closed', () => app.quit());
 
 const on = (name, fn) => ipcMain.handle(name, async (_, ...a) => { try { return { ok: await fn(...a) }; } catch (e) { return { error: e.message || String(e) }; } });
 on('startup', async () => ({ settings: await fs.readFile(store(), 'utf8').then(JSON.parse).catch(() => null), music: app.getPath('music'), files: process.argv.slice(1).filter(openable), version: app.getVersion(), system: { windows: process.platform === 'win32', selfFree: process.platform === 'win32' && Number(os.release().split('.')[2]) >= 19041 } }));
-on('soundSettings', async what => { if (process.platform !== 'win32') return; if (what === 'speakers') spawn('control.exe', ['mmsys.cpl,,0'], { detached: true, stdio: 'ignore' }).unref(); else await shell.openExternal('ms-settings:sound'); });
+on('soundSettings', async what => { if (process.platform !== 'win32') return; if (what === 'speakers') spawn('control.exe', ['mmsys.cpl,,0'], { detached: true, stdio: 'ignore' }).unref(); else await shell.openExternal(what === 'camera' ? 'ms-settings:privacy-webcam' : 'ms-settings:sound'); });
+// Works while a game is in front.
+on('centreKey', want => { const k = 'Control+Alt+Home'; if (!want) globalShortcut.unregister(k); else if (!globalShortcut.isRegistered(k)) return globalShortcut.register(k, () => win?.webContents.send('key', 'centre')); return true; });
 let saving = Promise.resolve();
 on('saveSettings', s => saving = saving.catch(() => {}).then(async () => { const t = store() + '.tmp'; await fs.writeFile(t, JSON.stringify(s)); await fs.rename(t, store()); }));
 on('pickSongs', async () => (await dialog.showOpenDialog(win, { title: 'Add songs', defaultPath: app.getPath('music'), properties: ['openFile', 'multiSelections'], filters: [{ name: 'Music', extensions: AUDIO }] })).filePaths);

@@ -1,4 +1,5 @@
 node_modules/
 dist/
 vendor-win/
-vendor/
+/vendor/
+renderer/vendor/face/

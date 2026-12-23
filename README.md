@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.4.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.5.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -22,6 +22,10 @@ It opens at once with a quick split, then an AI model (HTDemucs, run on the grap
 
 Set the exact size in feet or metres, choose what each surface is made of, and add furniture. Furniture (`furniture.js`) blocks and dulls sound that has to pass through it, reflects some of it, soaks up echo, and changes how the room rings; seats set where your ears are. `brir.js` works out the sound from this. Rooms are rectangular. Everything is saved with the setup.
 
+## Head tracking
+
+`head-worker.js` finds the face in the camera picture with MediaPipe's face landmarker, on this PC only, and `head.js` turns that into how far the head is turned from its resting position. While it is on, `engine.js` splits each speaker into its straight sound, redone for every camera picture, and its echoes, which follow a little later. The window is blocked from going online, which also stops MediaPipe from reporting usage. `test/app-head.mjs` plays a drawn head turning by known angles as the camera. Headphones only.
+
 ## Live PC sound and receivers
 
 "Live PC sound" picks up whatever other programs play (Windows' process loopback, leaving this app's own sound out), splits it as it arrives in `live.js`, and plays it through the room. "7.1 receiver" sends the room to 8 or 6 real channels in Windows order: front left, front right, centre, subwoofer, rear left, rear right, side left, side right. The capture itself is stereo. `test/windows-live.mjs` checks all of this on a virtual 7.1 device.
@@ -34,4 +38,4 @@ VB-CABLE is made by VB-Audio (vb-cable.com) and is donationware. It is included 
 
 ## Credits
 
-Song separation: HTDemucs by Meta (MIT), converted by StemSplitio, run with ONNX Runtime (MIT) and DirectML. Ear measurements: TH Köln (Neumann KU 100, CC BY-SA 3.0), MIT Media Lab (KEMAR), IRCAM (LISTEN). They were equalised and resampled for this app. Headphone corrections: AutoEq (MIT). Also three.js, music-metadata, Electron and FFmpeg (GPLv3). Licences are in `licenses/`.
+Song separation: HTDemucs by Meta (MIT), converted by StemSplitio, run with ONNX Runtime (MIT) and DirectML. Ear measurements: TH Köln (Neumann KU 100, CC BY-SA 3.0), MIT Media Lab (KEMAR), IRCAM (LISTEN). They were equalised and resampled for this app. Headphone corrections: AutoEq (MIT). Face finder: MediaPipe by Google (Apache 2.0). Also three.js, music-metadata, Electron and FFmpeg (GPLv3). Licences are in `licenses/`.

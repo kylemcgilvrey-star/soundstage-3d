@@ -99,10 +99,11 @@ export function paths(room, me, pos, order = 2) {
   return list;
 }
 
-// Impulse response from one speaker to both ears: direct sound plus early echoes, each through the measured ear response.
-export function speakerIR(ears, room, me, s, pos, headSize = 1) {
-  const bass = room.echo > 0 && room.modes > 0 ? bassIR(ears, room, me, pos) : null, len = Math.max(IR_LEN, bass?.length || 0), L = new Float32Array(len), R = new Float32Array(len), aim = aimOf(s, pos, me), { taps } = ears, spread = Math.max(12, s.width / 2);
-  const pole = Math.exp(-2 * Math.PI * 1300 / RATE), echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), near0 = (REF / r0) ** LAW, tilt = (r0 / REF) ** (1 - LAW);
+// Every way the sound gets from a speaker to your seat, and how loud each is. This is the slow part, and turning your head
+// doesn't change it. drawIR then makes it into what each ear hears.
+export function trace(ears, room, me, s, pos) {
+  const bass = room.echo > 0 && room.modes > 0 ? bassIR(ears, room, me, pos) : null, list = [], aim = aimOf(s, pos, me), { taps } = ears, spread = Math.max(12, s.width / 2);
+  const echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), near0 = (REF / r0) ** LAW, tilt = (r0 / REF) ** (1 - LAW);
   const { boxes, patches } = solids(room), full = boxes.length + patches.length > 0, all = paths(room, me, pos, echo > 0 ? 2 : 0); if (echo > 0 && boxes.length) for (const q of bounces(boxes, me, pos)) all.push({ ...q.image, hits: ['item'], q });
   for (const p of all) {
     const b = bearing(p, me), direct = !p.hits.length, q = p.q; if (b.r / SPEED * RATE > IR_LEN - taps - 60) continue;
@@ -117,20 +118,41 @@ export function speakerIR(ears, room, me, s, pos, headSize = 1) {
     else if (full) { by = route(room, me, p); for (let i = 1; i < by.pts.length; i++) { const m = blocked(boxes, by.pts[i - 1], by.pts[i]); lo *= m[0]; hi *= m[1]; } if (by.sides.length !== p.hits.length) by = null; }
     if (!q) for (let i = 0; i < p.hits.length; i++) { const a = by ? materialAt(patches, by.sides[i], by.pts[i + 1], alpha(room, by.sides[i])) : alpha(room, p.hits[i]); lo *= Math.sqrt(1 - (a[0] + a[1]) / 2); hi *= Math.sqrt(1 - (a[1] + a[2]) / 2); }
     if (Math.max(lo, hi) < 1e-3) continue;
-    ears.look(b.az, b.el);
-    for (let ear = 0; ear < 2; ear++) {
-      const src = ears.tmp[ear], out = ear ? R : L;
-      // very close speakers are noticeably louder in the nearer ear
-      const side = Math.sin(b.az * Math.PI / 180) * Math.cos(b.el * Math.PI / 180) * (ear ? 1 : -1), near = b.r < 1.5 ? b.r / Math.sqrt(b.r * b.r + .0077 + 2 * .0875 * b.r * side) : 1;
-      const gLo = lo * near, gHi = hi * near; let z = 0;
-      for (let k = 0; k < taps; k++) { z = src[k] * (1 - pole) + z * pole; shelf[k] = gHi * src[k] + (gLo - gHi) * z; }
-      const t = b.r / SPEED * RATE + ears.d[ear] * headSize + 24, i0 = Math.floor(t), row = Math.round((t - i0) * SINC.steps) * SINC.n;
-      for (let j = 0; j < SINC.n; j++) { const c = SINC.t[row + j], o = i0 + j - 7; for (let k = 0; k < taps; k++) { const q = o + k; if (q >= 0 && q < IR_LEN) out[q] += c * shelf[k]; } }
-    }
+    list.push({ r: b.r, dx: b.dx, dy: b.dy, dz: b.dz, lo, hi, direct });
   }
+  return { list, bass };
+}
+// yaw is which way the seat faces. head, if given, is how the head is turned from there: a 3 by 3 matrix (see head.js).
+// part 'echo' leaves out the straight path, which directIR then makes on its own, because that is quick enough to follow a head.
+export function drawIR(ears, { list, bass }, yaw, headSize = 1, head = null, part = 'all') {
+  const len = Math.max(IR_LEN, bass?.length || 0), L = new Float32Array(len), R = new Float32Array(len);
+  for (const p of list) if (part === 'all' || !p.direct) addPath(ears, p, yaw, headSize, head, [L, R], IR_LEN, p.r / SPEED * RATE + 24);
   if (bass) for (let i = 0; i < bass.length; i++) { L[i] += bass[i]; R[i] += bass[i]; }
   return [L, R];
 }
+// The straight path alone, kept very short: the time it takes to arrive is given separately, in whole samples.
+export const DIRECT_LEN = 384;
+export function directIR(ears, { list }, yaw, headSize = 1, head = null) {
+  const L = new Float32Array(DIRECT_LEN), R = new Float32Array(DIRECT_LEN), p = list.find(p => p.direct); if (!p) return { ir: [L, R], wait: 0 };
+  const t = p.r / SPEED * RATE + 24, wait = Math.max(0, Math.floor(t) - 96); addPath(ears, p, yaw, headSize, head, [L, R], DIRECT_LEN, t - wait); return { ir: [L, R], wait };
+}
+const POLE = Math.exp(-2 * Math.PI * 1300 / RATE);
+function addPath(ears, p, yaw, headSize, head, outs, end, start) {
+  const { taps } = ears, { r, lo, hi } = p, y = yaw * Math.PI / 180; let front = -p.dx * Math.sin(y) - p.dz * Math.cos(y), left = -p.dx * Math.cos(y) + p.dz * Math.sin(y), up = p.dy;
+  if (head) [left, up, front] = [0, 1, 2].map(i => head[i][0] * left + head[i][1] * up + head[i][2] * front);
+  const az = Math.atan2(left, front) * 180 / Math.PI, el = Math.asin(Math.max(-1, Math.min(1, up / r))) * 180 / Math.PI; ears.look(az, el);
+  for (let ear = 0; ear < 2; ear++) {
+    const src = ears.tmp[ear], out = outs[ear];
+    // very close speakers are noticeably louder in the nearer ear
+    const side = Math.sin(az * Math.PI / 180) * Math.cos(el * Math.PI / 180) * (ear ? 1 : -1), near = r < 1.5 ? r / Math.sqrt(r * r + .0077 + 2 * .0875 * r * side) : 1;
+    const gLo = lo * near, gHi = hi * near; let z = 0;
+    for (let k = 0; k < taps; k++) { z = src[k] * (1 - POLE) + z * POLE; shelf[k] = gHi * src[k] + (gLo - gHi) * z; }
+    const t = start + ears.d[ear] * headSize, i0 = Math.floor(t), row = Math.round((t - i0) * SINC.steps) * SINC.n;
+    for (let j = 0; j < SINC.n; j++) { const c = SINC.t[row + j], o = i0 + j - 7; for (let k = 0; k < taps; k++) { const q = o + k; if (q >= 0 && q < end) out[q] += c * shelf[k]; } }
+  }
+}
+// Impulse response from one speaker to both ears: direct sound plus early echoes, each through the measured ear response.
+export const speakerIR = (ears, room, me, s, pos, headSize = 1) => drawIR(ears, trace(ears, room, me, s, pos), me.yaw, headSize);
 
 // Below about 200 Hz a room rings at its own notes, set by its exact size, and how much you hear of each depends on where you and
 // the speaker are. Following thousands of echoes shows this, and at a low sample rate that is quick. The first echoes are left
