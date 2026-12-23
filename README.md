@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.5.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.6.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -17,6 +17,18 @@ Every push to `main` also builds the installer on Windows, installs it and opens
 ## How a song is prepared
 
 It opens at once with a quick split, then an AI model (HTDemucs, run on the graphics card if that is faster, otherwise on the processor) separates vocals, bass, drums and the rest in the background and takes over without a gap. Results are kept in the app's data folder, up to 3 GB. The model runs in `separator/`, a small Node program of its own, because its runtime crashes inside Electron.
+
+## The speakers
+
+`speakers.js` holds every model and cabinet: where its bass ends and how steeply, how wide each range spreads, and what is particular to its sound. `test/speakers.test.mjs` checks them against published figures:
+
+- Studio monitors: Genelec 8030C (47 Hz at -6 dB by its maker, 56 and 51 Hz at -3 and -6 dB on spinorama.org), Neumann KH 80 (57 Hz at -3 dB, 48 Hz at -10 dB, Erin's Audio Corner), Genelec 8050B (32 Hz at -6 dB).
+- Classic nearfield: the Yamaha NS10M paper by Newell, Holland and Newell (sealed, 12 dB per octave, raised middle).
+- Bookshelf and tower: Monoprice Encore B6 and Revel F226Be (Erin's Audio Corner), KEF Reference 5 (Stereophile).
+- Satellite: Gallo Micro SE. Centre bar: Definitive Technology Mythos Ten and Klipsch RP-500C II. Ceiling: JBL Control 426C/T. Stage horn: JBL SRX815. Subwoofer: SVS PB-1000 and SB-1000 Pro. Old radio: measurements at qsl.net/sm5dff.
+- Cabinets: ported falls at 24 dB per octave, sealed at 12 (Audioholics), a passive radiator slightly steeper than a port with a dip at its own note, a transmission line less steeply (Wikipedia), an open back at 6 and then 18 with a figure-of-eight spread (Linkwitz Lab).
+
+Where no figure was published, such as how much deeper one cabinet reaches than another in the same size, the value is an estimate.
 
 ## The room designer
 

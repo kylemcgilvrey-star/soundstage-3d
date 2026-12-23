@@ -1,20 +1,10 @@
 import { dealParts } from './feeds.js'; import { item, settle, seatOn } from './furniture.js';
 // Speaker models, room looks and ready-made layouts.
-export const TYPES = {
-  monitor: { name: 'Studio monitor', hp: 38, lp: 20000, width: 110, tone: [2500, 0], size: [.24, .38, .3] },
-  book: { name: 'Bookshelf', hp: 55, lp: 20000, width: 120, tone: [3000, -1], size: [.2, .32, .26] },
-  tower: { name: 'Floor tower', hp: 28, lp: 20000, width: 100, tone: [2200, .8], size: [.26, 1.08, .34] },
-  sat: { name: 'Small satellite', hp: 110, lp: 20000, width: 150, tone: [3500, 1], size: [.12, .18, .13] },
-  centre: { name: 'Centre bar', hp: 60, lp: 20000, width: 130, tone: [1800, 1], size: [.56, .18, .26] },
-  ceiling: { name: 'Ceiling speaker', hp: 70, lp: 18000, width: 150, tone: [3000, 0], size: [.3, .08, .3] },
-  sub: { name: 'Subwoofer', hp: 20, lp: 100, width: 360, tone: [2500, 0], size: [.44, .46, .44] },
-  horn: { name: 'Stage horn', hp: 48, lp: 17000, width: 60, tone: [2600, 3.5], size: [.6, 1.15, .6] },
-  radio: { name: 'Old radio', hp: 220, lp: 5200, width: 160, tone: [1500, 5], size: [.42, .28, .2] },
-};
+export { TYPES } from './speakers.js'; import { stock } from './speakers.js';
 export const COLORS = ['#ff6b57', '#7cd0ff', '#ffd166', '#b6f09c', '#f7a8d8', '#c6b3ff', '#ffb27a', '#8ff0df'];
 let n = 0; export const newId = () => 's' + Date.now().toString(36) + (n++).toString(36);
 export const speaker = (name, type, x, y, z, o = {}) => ({
-  id: newId(), name, type, x, y, z, autoAim: true, yaw: 0, pitch: 0, width: TYPES[type].width, hp: TYPES[type].hp, lp: TYPES[type].lp, tone: TYPES[type].tone, vol: 0, delay: 0, flip: false, mute: false, solo: false,
+  id: newId(), name, type, x, y, z, autoAim: true, yaw: 0, pitch: 0, ...stock(type), vol: 0, delay: 0, flip: false, mute: false, solo: false,
   eq: [0, 0, 0, 0, 0], feed: 'auto', mix: [1, 1, 1, 1, 1, 1, 1, 1], color: COLORS[0], motion: { kind: 'still', speed: 4, size: 1 }, ...o,
 });
 export const ROOMS = {

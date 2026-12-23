@@ -1,6 +1,6 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
 import { trace, drawIR, directIR, tailIR, bearing, RATE, REF, LAW } from './brir.js';
-import { apart } from './head.js';
+import { apart } from './head.js'; import { responseOf, spillOf } from './speakers.js';
 import { partsOf } from './feeds.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
@@ -47,17 +47,18 @@ class Speaker {
     this.feeds = Array.from({ length: 8 }, () => g(0)); this.sum = new GainNode(c, { channelCount: 1, channelCountMode: 'explicit' });
     this.feeds.forEach((n, i) => { room.split.connect(n, i); n.connect(this.sum); });
     const f = type => new BiquadFilterNode(c, { type }); this.hp = [f('highpass'), f('highpass')]; this.lp = [f('lowpass'), f('lowpass')];
-    this.hp[0].Q.value = this.lp[0].Q.value = Q4[0]; this.hp[1].Q.value = this.lp[1].Q.value = Q4[1];
-    this.eq = BANDS.map(([fr, type]) => new BiquadFilterNode(c, { type, frequency: fr, Q: type === 'peaking' ? .8 : 0 })); this.voice = new BiquadFilterNode(c, { type: 'peaking', frequency: 2500, Q: .9 });
+    
+    this.eq = BANDS.map(([fr, type]) => new BiquadFilterNode(c, { type, frequency: fr, Q: type === 'peaking' ? .8 : 0 })); this.shape = Array.from({ length: 4 }, () => f('peaking'));
     this.lag = new DelayNode(c, { maxDelayTime: .1, delayTime: 0 }); this.vol = g(0); this.meter = room.live ? new AnalyserNode(c, { fftSize: 512, smoothingTimeConstant: 0 }) : null;
-    this.chain = [this.sum, ...this.hp, ...this.lp, this.voice, ...this.eq, this.lag, this.vol]; this.chain.reduce((a, b) => (a.connect(b), b));
-    this.wash = g(1); if (!room.real) { this.vol.connect(this.wash); this.wash.connect(room.send); } if (this.meter) this.vol.connect(this.meter);
+    this.chain = [this.sum, ...this.hp, ...this.lp, ...this.shape, ...this.eq, this.lag, this.vol]; this.chain.reduce((a, b) => (a.connect(b), b));
+    this.wash = g(1); this.dull = new BiquadFilterNode(c, { type: 'highshelf', frequency: 2500 }); this.spill = 1; if (!room.real) { this.vol.connect(this.dull).connect(this.wash); this.wash.connect(room.send); } if (this.meter) this.vol.connect(this.meter);
   }
   set(s, mix, gain, T) {
     const c = this.room.ctx, to = (p, v) => this.fresh ? p.setTargetAtTime(v, c.currentTime, T) : (p.value = v), nyq = c.sampleRate / 2 - 100;
     this.feeds.forEach((n, i) => to(n.gain, mix[i]));
-    for (const n of this.hp) to(n.frequency, Math.max(5, s.hp <= 20 ? 5 : s.hp)); for (const n of this.lp) to(n.frequency, Math.min(nyq, s.lp >= 20000 ? nyq : s.lp));
-    this.eq.forEach((n, i) => to(n.gain, s.eq[i])); to(this.voice.gain, s.tone?.[1] || 0); to(this.voice.frequency, s.tone?.[0] || 2500);
+    const all = responseOf(s); [...this.hp, ...this.lp, ...this.shape].forEach((n, i) => { const [type, hz, q, gain] = all[i]; if (n.type !== type) n.type = type; to(n.frequency, Math.min(nyq, hz)); to(n.Q, q); to(n.gain, gain); });
+    const [spill, dull] = spillOf(s); this.spill = spill; to(this.dull.gain, dull);
+    this.eq.forEach((n, i) => to(n.gain, s.eq[i]));
     to(this.lag.delayTime, s.delay / 1000); to(this.vol.gain, gain * (s.flip ? -1 : 1)); this.fresh = true;
   }
   // Swap in a new impulse response. The new one runs silently until its echoes have built up, then the two crossfade.
@@ -88,7 +89,7 @@ class Speaker {
   // The same for real speakers: only the shares change.
   send(gains) { const c = this.room.ctx; this.pan ||= gains.map((_, i) => { const n = new GainNode(c, { gain: 0, channelCount: 1, channelCountMode: 'explicit' }); this.vol.connect(n).connect(this.room.bus, 0, i); return n; }); this.pan.forEach((n, i) => { if (this.panned) n.gain.setTargetAtTime(gains[i], c.currentTime, .03); else n.gain.value = gains[i]; }); this.panned = true; }
   drop(s) { this.vol.disconnect(s.conv); s.conv.disconnect(); s.out.disconnect(); }
-  free() { this.wash.disconnect(); this.pan?.forEach(n => n.disconnect()); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); if (this.pair) this.dropPair(this.pair); this.meter?.disconnect(); }
+  free() { this.wash.disconnect(); this.dull.disconnect(); this.pan?.forEach(n => n.disconnect()); this.feeds.forEach((n, i) => { this.room.split.disconnect(n, i); n.disconnect(); }); this.chain.forEach(n => n.disconnect()); this.slots.forEach(s => { s.conv.disconnect(); s.out.disconnect(); }); if (this.pair) this.dropPair(this.pair); this.meter?.disconnect(); }
 }
 
 export class Room {
@@ -153,11 +154,11 @@ export class Room {
   tick(t) {
     this.clock = t; const state = this.state, { room, listener: me, speakers, phones } = state, base = JSON.stringify([room, me, phones.head, phones.ears, state.swapBack]);
     for (const s of speakers) {
-      const p = poseAt(s, t, me, room), key = [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3), s.width, s.autoAim ? 'a' : s.yaw + '/' + s.pitch, base].join(), n = this.speakers.get(s.id);
+      const p = poseAt(s, t, me, room), key = [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3), s.type, s.box, s.width, s.autoAim ? 'a' : s.yaw + '/' + s.pitch, base].join(), n = this.speakers.get(s.id);
       if (!n || n.key === key) continue;
       if (this.real) { n.key = key; const b = bearing(p, me), near = (REF / Math.max(.3, b.r)) ** LAW; n.send(s.type === 'sub' ? RECEIVER[this.real].map(([, a]) => a === null ? LFE * near : 0) : panTo(b.az, b.el, this.real, state.swapBack).map(v => v * near)); continue; }
       if (this.live && n.next > this.ctx.currentTime && n.slots.length) { this.pending = true; continue; }
-      n.key = key; n.next = this.ctx.currentTime + .09; const far = (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.tr = trace(this.ears, room, me, s, p);
+      n.key = key; n.next = this.ctx.currentTime + .09; const far = n.spill * (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.tr = trace(this.ears, room, me, s, p);
       n.place(drawIR(this.ears, n.tr, me.yaw, phones.head / 100, this.head, this.head ? 'echo' : 'all')); n.echoFor = this.head; if (this.head) { if (!n.turn(this.head, state)) n.turned = null; } else n.unturn();
     }
   }

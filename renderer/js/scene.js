@@ -25,7 +25,7 @@ const mat = (color, roughness = .6, metalness = 0, o = {}) => new T.MeshStandard
 
 function buildSpeaker(s) {
   const g = new T.Group(), [w, h, d] = TYPES[s.type].size, body = new T.Group(), cones = [], drop = s.type === 'tower' ? -.38 : s.type === 'horn' ? -.2 : 0; g.add(body);
-  const wood = mat({ book: '#7d4a2d', tower: '#5a2f20', radio: '#8c5a34', centre: '#5a2f20' }[s.type] || '#241c1e', .48), rim = mat(s.color, .35, .25), black = mat('#141012', .85), cone = mat('#4a4145', .55, .15), cap = mat(s.color, .4, .2);
+  const wood = mat({ book: '#7d4a2d', tower: '#5a2f20', radio: '#8c5a34', centre: '#5a2f20', nearfield: '#1a1718' }[s.type] || '#241c1e', .48), rim = mat(s.color, .35, .25), black = mat('#141012', .85), cone = mat('#4a4145', .55, .15), cap = mat(s.color, .4, .2);
   const mesh = (geo, m, x = 0, y = 0, z = 0) => { const o = new T.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; body.add(o); return o; };
   const driver = (r, x, y, z = d / 2) => {
     const ring = mesh(new T.TorusGeometry(r, r * .1, 14, 48), rim, x, y, z), k = new T.Group(); k.position.set(x, y, z); body.add(k); ring.castShadow = false;
@@ -34,15 +34,21 @@ function buildSpeaker(s) {
   };
   if (s.type === 'ceiling') { mesh(new T.CylinderGeometry(.17, .15, .08, 48), mat('#e9d9cf', .7)).rotation.x = Math.PI / 2; driver(.115, 0, 0, .04); }
   else if (s.type === 'horn') {
-    mesh(new RoundedBoxGeometry(w, h * .58, d * .8, 4, .02), black, 0, -h * .2, 0); driver(.23, 0, -h * .2, d * .4); mesh(new RoundedBoxGeometry(w, h * .38, d * .8, 4, .02), wood, 0, h * .3, 0);
-    const shape = new T.Mesh(new T.CylinderGeometry(.36, .07, .22, 4, 1, true), Object.assign(cap.clone(), { side: T.DoubleSide })); shape.rotation.set(Math.PI / 2, Math.PI / 4, 0); shape.scale.set(1, 1, .7); shape.position.set(0, h * .3, d * .4 + .06); body.add(shape);
+    mesh(new RoundedBoxGeometry(w, h * .58, d * .8, 4, .02), black, 0, -h * .2, 0); driver(.19, 0, -h * .2, d * .4); mesh(new RoundedBoxGeometry(w, h * .38, d * .8, 4, .02), wood, 0, h * .3, 0);
+    const shape = new T.Mesh(new T.CylinderGeometry(.36, .07, .22, 4, 1, true), Object.assign(cap.clone(), { side: T.DoubleSide })); shape.rotation.set(Math.PI / 2, Math.PI / 4, 0); shape.scale.set(.56, .7, .56); shape.position.set(0, h * .3, d * .4 + .05); body.add(shape);
   } else {
-    mesh(new RoundedBoxGeometry(w, h, d, 5, Math.min(w, h, d) * .07), wood); mesh(new T.BoxGeometry(w * .9, h * .95, .008), black, 0, 0, d / 2);
+    if (s.box === 'open' && s.type !== 'radio') { mesh(new RoundedBoxGeometry(w, h, .035, 4, .008), wood, 0, 0, d / 2 - .018); for (const k of [-1, 1]) mesh(new T.BoxGeometry(.018, h * .5, d * .7), wood, k * w * .44, -h * .25, d * .13); }      // just a board with two braces
+    else mesh(new RoundedBoxGeometry(w, h, d, 5, Math.min(w, h, d) * .07), wood); mesh(new T.BoxGeometry(w * .9, h * .95, .008), black, 0, 0, d / 2);
     if (s.type === 'tower') { driver(.095, 0, .02); driver(.095, 0, -.21); driver(.075, 0, .24); driver(.03, 0, .39); mesh(new RoundedBoxGeometry(w * 1.25, .03, d * 1.15, 3, .01), black, 0, -h / 2 - .012, 0); }
     else if (s.type === 'centre') { driver(.065, -.17, 0); driver(.065, .17, 0); driver(.03, 0, .02); }
-    else if (s.type === 'sub') driver(.175, 0, 0); else if (s.type === 'sat') driver(.045, 0, -.01);
+    else if (s.type === 'sub') { if (s.box !== 'bandpass') driver(.175, 0, 0); } else if (s.type === 'nearfield') { cone.color.set('#efe9e0'); driver(.085, -.08, 0); driver(.026, .1, .035); } else if (s.type === 'sat') driver(.045, 0, -.01);
     else if (s.type === 'radio') { driver(.1, -.08, 0); mesh(new T.CylinderGeometry(.026, .026, .03, 24), cap, .12, -.05, d / 2 + .01).rotation.x = Math.PI / 2; mesh(new T.BoxGeometry(.1, .05, .006), mat('#ffe2a8', .4, 0, { emissive: '#c98a30', emissiveIntensity: .8 }), .12, .05, d / 2 + .005); }
     else { driver(w * .36, 0, -h * .16); driver(w * .13, 0, h * .29); }
+    // What gives the cabinet away: a port, a tunnel's mouth, or a cone without a motor on each side.
+    const hole = (x, y, q) => { mesh(new T.TorusGeometry(q, q * .16, 12, 36), black, x, y, d / 2 + .005); mesh(new T.CircleGeometry(q, 32), new T.MeshBasicMaterial({ color: '#050304' }), x, y, d / 2 + .0055).castShadow = false; }, slot = (sw, sh, y) => { mesh(new RoundedBoxGeometry(sw + .012, sh + .012, .006, 3, .003), rim, 0, y, d / 2 + .003); mesh(new T.BoxGeometry(sw, sh, .002), new T.MeshBasicMaterial({ color: '#050304' }), 0, y, d / 2 + .0072); };
+    if (s.type === 'sub' && s.box === 'bandpass') { hole(-.09, .06, .06); hole(.09, .06, .06); hole(0, -.09, .06); } else if (s.type === 'sub' && s.box === 'ported') { hole(-.17, -.18, .028); hole(.17, -.18, .028); }
+    else if (s.box === 'ported' && s.type === 'tower') hole(0, -.42, .05); else if (s.box === 'ported') slot(w * .45, Math.min(.016, h * .06), -h * .435); else if (s.box === 'line') slot(w * .72, Math.min(.05, h * .09), -h * .42);
+    else if (s.box === 'radiator') for (const k of [-1, 1]) { const q = Math.min(h, d) * .36, y = s.type === 'tower' ? -.25 : 0, ring = mesh(new T.TorusGeometry(q, q * .08, 12, 40), rim, k * w / 2, y, 0), disc = mesh(new T.CylinderGeometry(q * .6, q * .95, .012, 40), cone, k * (w / 2 + .004), y, 0); ring.rotation.y = Math.PI / 2; disc.rotation.z = -k * Math.PI / 2; }
   }
   body.position.y = drop;
   const pole = new T.Mesh(new T.CylinderGeometry(.016, .016, 1, 16), mat('#2a2023', .4, .6)), foot = new T.Mesh(new T.CylinderGeometry(.14, .16, .022, 40), mat('#2a2023', .5, .5)); pole.castShadow = foot.castShadow = true;
@@ -113,7 +119,7 @@ export class Stage {
   update(state, selected) {
     this.state = state; this.sel = selected; const { items = [], modes, mine, echo, ...shell } = state.room, rk = JSON.stringify(shell); this.furnish(items); if (rk !== this.rk) { const first = !this.rk, size = [state.room.w, state.room.d, state.room.h].join(); this.rk = rk; this.buildRoom(state.room); if (!first && size !== this.size && !this.seat) this.view('corner'); this.size = size; }
     const ids = new Set(state.speakers.map(s => s.id)); for (const [id, i] of this.items) if (!ids.has(id)) this.remove(id, i);
-    for (const s of state.speakers) { const look = s.type + s.color; let i = this.items.get(s.id); if (i && i.look !== look) { this.remove(s.id, i); i = null; } if (!i) { i = buildSpeaker(s); i.look = look; i.g.userData.pick = s.id; this.s.add(i.g, i.pole, i.foot); i.label = document.createElement('button'); i.label.onclick = () => this.on.select(s.id); this.labels.append(i.label); this.items.set(s.id, i); } i.s = s; i.label.style.setProperty('--c', s.color); }
+    for (const s of state.speakers) { const look = s.type + s.box + s.color; let i = this.items.get(s.id); if (i && i.look !== look) { this.remove(s.id, i); i = null; } if (!i) { i = buildSpeaker(s); i.look = look; i.g.userData.pick = s.id; this.s.add(i.g, i.pole, i.foot); i.label = document.createElement('button'); i.label.onclick = () => this.on.select(s.id); this.labels.append(i.label); this.items.set(s.id, i); } i.s = s; i.label.style.setProperty('--c', s.color); }
     this.place(); this.touch();
   }
   furnish(items) {
