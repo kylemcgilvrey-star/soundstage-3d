@@ -54,9 +54,11 @@ export function patternOf(s) {
 }
 // How much it feeds the room's lasting echo next to an ordinary speaker: [overall, extra treble in dB].
 export function spillOf(s) {
-  const t = TYPES[s.type] || TYPES.monitor, a = Math.min(180, s.width / 2) * Math.PI / 180, b = Math.min(180, s.width * t.tall / 2) * Math.PI / 180, share = Math.sqrt((1 - Math.cos(a)) * (1 - Math.cos(b)));
-  return [(BOXES[s.box] || BOXES[t.box]).dipole ? .58 : 1, s.type === 'sub' ? 0 : Math.max(-8, Math.min(4, 10 * Math.log10(share / .35)))];
+  if (s.type === 'sub') return [1, 0]; const q = focus(s); return [Math.sqrt(REACH[1] / q[1]), Math.max(-8, Math.min(6, 10 * Math.log10(REACH[2] / q[2] * q[1] / REACH[1])))];
 }
+// How much louder a speaker is straight ahead than on average all round, as energy, in the bass, middle and treble. REACH is a studio monitor's.
+export const REACH = [1.23, 3.73, 7.5]; const AROUND = Array.from({ length: 600 }, (_, i) => { const z = 1 - 2 * (i + .5) / 600, a = i * 2.399963, r = Math.sqrt(1 - z * z); return [r * Math.cos(a), r * Math.sin(a), z]; }), measured = new Map();
+export function focus(s) { const k = s.type + s.box + s.width; if (!measured.has(k)) { if (measured.size > 500) measured.clear(); const p = patternOf(s), sum = [0, 0, 0]; for (const u of AROUND) p.at([0, 0, 1], u).forEach((v, i) => { sum[i] += v * v / AROUND.length; }); measured.set(k, sum.map(v => 1 / v)); } return measured.get(k); }
 // What versions before 1.6 used. A setup from then that never touched these gets the corrected ones.
 const BEFORE = { monitor: [38, 20000, 110], book: [55, 20000, 120], tower: [28, 20000, 100], sat: [110, 20000, 150], centre: [60, 20000, 130], ceiling: [70, 18000, 150], sub: [20, 100, 360], horn: [48, 17000, 60], radio: [220, 5200, 160] };
 export function modernise(s) { if (!s || s.box || !Object.hasOwn(BEFORE, s.type)) return s; const n = stock(s.type), out = { ...s, box: n.box }; ['hp', 'lp', 'width'].forEach((k, i) => { if (s[k] === undefined || s[k] === BEFORE[s.type][i]) out[k] = n[k]; }); return out; }

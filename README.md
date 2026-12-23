@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.8.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.9.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -34,13 +34,15 @@ Where no figure was published, such as how much deeper one cabinet reaches than 
 
 Set the exact size in feet or metres, choose what each surface is made of, and add furniture. Furniture (`furniture.js`) blocks and dulls sound that has to pass through it, reflects some of it, soaks up echo, and changes how the room rings; seats set where your ears are. `brir.js` works out the sound from this. Rooms are rectangular. Everything is saved with the setup.
 
+Walls send sound back depending on the angle it arrives at, and scatter part of it. The amount of lasting echo follows the standard formula for the room's size, its surfaces and how narrowly each speaker aims; `test/furniture.test.mjs` checks this. Speakers get 6 dB quieter for every doubling of the distance, and `nearness` in `engine.js` keeps the automatic loudness from undoing that. New furnished rooms start at 80% echo.
+
 ## Head tracking
 
 `head-worker.js` finds the face in the camera picture with MediaPipe's face landmarker, on this PC only, and `head.js` turns that into how far the head is turned from its resting position. While it is on, `engine.js` splits each speaker into its straight sound, redone for every camera picture, and its echoes, which follow a little later. The window is blocked from going online, which also stops MediaPipe from reporting usage. `test/app-head.mjs` plays a drawn head turning by known angles as the camera. Headphones only. The camera is opened by its exact id: a mere preference let the browser hand over another one, such as a phone camera app's empty picture. `test/app-camera.mjs` checks that, and that a speaker moves from ear to ear as the head turns in live mode.
 
 ## Without the room, and keeping the tone true
 
-"Room simulation" off (`bare` in `engine.js`) leaves out echoes, furniture and what each speaker model adds, and lines the speakers up in time. Their directions stay. `tone.js` compares the processed sound with the original in half-octave steps and takes the broad difference out again: all of it without a room, 65% with one, so rooms still differ. Speakers count as perfect in that comparison, so a radio stays a radio. `test/app-tone.mjs` prints the deviation for each ready-made setup and `test/app-raw.mjs` checks that nothing follows the sound.
+With "Room simulation" on, the room is left exactly as it comes out, unless "Keep the original tone" is on. Off (`bare` in `engine.js`) there is no echo, no furniture and no speaker character. Game channels then come from the exact angles games mix for, whatever the layout; songs keep the places you gave them. "Space around you" adds seven faint reflections within 25 ms, which put the sound outside your head. `tone.js` compares the processed sound with the original in half-octave steps and takes out the broad difference (all of it without a room, 65% with the option on). `test/app-tone.mjs` prints the deviation and `test/app-raw.mjs` checks the rest.
 
 ## The picture and the explanations
 

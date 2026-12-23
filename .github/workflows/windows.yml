@@ -37,9 +37,9 @@ jobs:
           $t = "$env:LOCALAPPDATA\Programs\soundstage-3d\resources\surround\surround.exe"; & $t set71 ((& $t list | ConvertFrom-Json)[0].id); Restart-Service audiosrv -Force; Start-Sleep 3; & $t list
           node test/windows-live.mjs
       - uses: actions/upload-artifact@v7
-        with: { path: dist/Soundstage-3D-Setup-1.8.0.exe, archive: false, retention-days: 90, if-no-files-found: error }
+        with: { path: dist/Soundstage-3D-Setup-1.9.0.exe, archive: false, retention-days: 90, if-no-files-found: error }
       - uses: actions/upload-artifact@v7
-        with: { name: Soundstage-3D-Setup-zip, path: dist/Soundstage-3D-Setup-1.8.0.exe, compression-level: 0, retention-days: 90 }
+        with: { name: Soundstage-3D-Setup-zip, path: dist/Soundstage-3D-Setup-1.9.0.exe, compression-level: 0, retention-days: 90 }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: screenshots, path: shots/, if-no-files-found: ignore }
