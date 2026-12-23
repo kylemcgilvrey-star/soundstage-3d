@@ -1,7 +1,7 @@
 // The highest quality for live sound: every half second or so the last eight seconds go through the same AI models as your own songs.
 import { convertRate, partsLeft } from './song.js';
 const RATE = 48000, WINDOW = 384000, VOICE = 352800, SIZE = 343980, FADE = 4800;      // 384000 samples at 48 kHz are exactly 352800 at 44.1
-const AFTER = .5;      // seconds the models get to hear beyond what is used. Without them the end of a piece is separated badly
+const AFTER = .3;      // seconds the models get to hear beyond what is used. Without them the end of a piece is separated badly
 export class LiveStudio {
   constructor(run) { this.run = run; this.L = new Float32Array(WINDOW); this.R = new Float32Array(WINDOW); this.end = 0; this.done = 0; }
   // All eight layers for the window's samples [a, b).

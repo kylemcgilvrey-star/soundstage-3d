@@ -3,7 +3,7 @@
 import { LiveSplit } from './live.js';
 export const CHANNELS = ['Front left', 'Front right', 'Centre', 'Rumble', 'Rear left', 'Rear right', 'Side left', 'Side right'];      // the order Windows uses
 // How much of each stereo layer [V, B, DL, DR, OL, OR, AL, AR] goes to each channel.
-export const SPREAD = [[.2, .9, .95, 0, .85, 0, .25, 0], [.2, .9, 0, .95, 0, .85, 0, .25], [1.3, .5, .1, .1, 0, 0, 0, 0], [0, .45, .2, .2, 0, 0, 0, 0], [0, 0, .15, 0, .25, 0, 1.05, 0], [0, 0, 0, .15, 0, .25, 0, 1.05], [0, 0, .3, 0, .5, 0, .95, 0], [0, 0, 0, .3, 0, .5, 0, .95]];
+export const SPREAD = [[.2, .9, .95, 0, .85, 0, .25, 0], [.2, .9, 0, .95, 0, .85, 0, .25], [1.3, .5, .1, .1, 0, 0, 0, 0], [0, .2, .08, .08, 0, 0, 0, 0], [0, 0, .15, 0, .25, 0, 1.05, 0], [0, 0, 0, .15, 0, .25, 0, 1.05], [0, 0, .3, 0, .5, 0, .95, 0], [0, 0, 0, .3, 0, .5, 0, .95]];
 
 // A waiting line between two clocks. Sound arrives in bursts from one sound device and leaves steadily for another, and no two
 // devices run at exactly the same speed, so it is replayed very slightly faster or slower to keep the wait short and even.
