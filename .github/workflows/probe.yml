@@ -1,0 +1,18 @@
+name: Sound probe
+on:
+  push: { branches: [sound-probe] }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: g++ -O2 -std=c++17 -static -s -o surround.exe surround/surround.cpp -lole32 -loleaut32 -lksuser -lwinmm -lshell32 -luuid -ladvapi32
+      - shell: pwsh
+        run: |
+          ./test/windows-device.ps1 -trustOnly | Out-Null
+          ./surround.exe install "$env:TEMP\cable\VBCABLE_Setup_x64.exe"
+          Start-Sleep 3
+          node test/probe.mjs ./surround.exe
