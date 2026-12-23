@@ -3,8 +3,9 @@
 //   list                      every output, as JSON lines
 //   set71 <id>                7.1 at 48 kHz, reported to games
 //   format <id> <ch> <mask> <bits> <rate>   puts an earlier format back
+//   volume <id> <0 to 1>      the device's own Windows volume
 //   default <id>              makes it the Windows default
-//   capture <id>              a JSON line, then 32-bit float samples until stdin closes
+//   capture <id>              a JSON line, then 32-bit float samples until stdin closes; the device's volume goes to stderr
 //   tone <id>                 a short sound from each channel in turn, played the way a game would
 //   install <setup.exe>       runs the virtual device's own installer, with the Windows permission prompt
 #define WIN32_LEAN_AND_MEAN
@@ -13,6 +14,7 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <mmreg.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -85,13 +87,17 @@ static int setDefault(PCWSTR id) { IPolicyConfig *p = policy(); if (!p) return f
 static DWORD WINAPI watch(void *) { char b[64]; while (_read(0, b, sizeof b) > 0) {} ExitProcess(0); }
 static IAudioClient *client(PCWSTR id, HRESULT &hr) { IMMDeviceEnumerator *e = devices(); IMMDevice *d = nullptr; IAudioClient *c = nullptr; if (!e) { hr = E_FAIL; return nullptr; } hr = e->GetDevice(id, &d); if (SUCCEEDED(hr)) { hr = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void **)&c); d->Release(); } return c; }
 
+static IAudioEndpointVolume *knob(PCWSTR id) { IMMDeviceEnumerator *e = devices(); IMMDevice *d = nullptr; IAudioEndpointVolume *v = nullptr; if (e && SUCCEEDED(e->GetDevice(id, &d))) { d->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void **)&v); d->Release(); } return v; }
+static int setVolume(PCWSTR id, float to) { IAudioEndpointVolume *v = knob(id); if (!v) return fail("Opening the volume", E_FAIL); v->SetMute(FALSE, nullptr); HRESULT hr = v->SetMasterVolumeLevelScalar(to, nullptr); return FAILED(hr) ? fail("Setting the volume", hr) : 0; }
+
 static int capture(PCWSTR id) {
   HRESULT hr; IAudioClient *c = client(id, hr); if (!c) return fail("Opening the device", hr); WAVEFORMATEX *f = nullptr; if (FAILED(hr = c->GetMixFormat(&f))) return fail("Reading its format", hr);
-  if (f->wBitsPerSample != 32) return fail("An unusual sound format: reading it", E_FAIL); if (FAILED(hr = c->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000, 0, f, nullptr))) return fail("Listening to the device", hr);
+  if (f->wBitsPerSample != 32) return fail("An unusual sound format: reading it", E_FAIL); if (FAILED(hr = c->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 5000000, 0, f, nullptr))) return fail("Listening to the device", hr);
   IAudioCaptureClient *in = nullptr; if (FAILED(hr = c->GetService(__uuidof(IAudioCaptureClient), (void **)&in))) return fail("Listening to the device", hr);
   _setmode(1, _O_BINARY); printf("{\"channels\":%d,\"mask\":%lu,\"rate\":%lu}\n", f->nChannels, (unsigned long)maskOf(f), (unsigned long)f->nSamplesPerSec); fflush(stdout); setvbuf(stdout, nullptr, _IONBF, 0);
-  CreateThread(nullptr, 0, watch, nullptr, 0, nullptr); timeBeginPeriod(1); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); std::vector<char> quiet; if (FAILED(hr = c->Start())) return fail("Starting", hr);
+  CreateThread(nullptr, 0, watch, nullptr, 0, nullptr); timeBeginPeriod(1); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); std::vector<char> quiet; IAudioEndpointVolume *v = knob(id); float was = -1; int turn = 0; if (FAILED(hr = c->Start())) return fail("Starting", hr);
   for (;;) {
+    if (v && turn++ % 20 == 0) { float level = 0, db = 0; BOOL mute = FALSE; v->GetMute(&mute); if (SUCCEEDED(v->GetMasterVolumeLevelScalar(&level)) && SUCCEEDED(v->GetMasterVolumeLevel(&db))) { float now = mute || level <= 0 ? 0 : std::pow(10.f, std::fmin(0.f, db) / 20); if (now != was) { was = now; fprintf(stderr, "{\"volume\":%.5f}\n", now); fflush(stderr); } } }
     UINT32 n = 0; while (SUCCEEDED(hr = in->GetNextPacketSize(&n)) && n) { BYTE *b = nullptr; DWORD flags = 0; if (FAILED(hr = in->GetBuffer(&b, &n, &flags, nullptr, nullptr))) break; size_t size = (size_t)n * f->nBlockAlign; if (flags & AUDCLNT_BUFFERFLAGS_SILENT) { quiet.assign(size, 0); b = (BYTE *)quiet.data(); } for (size_t at = 0; at < size;) { int w = _write(1, b + at, (unsigned)(size - at)); if (w <= 0) return 0; at += w; } in->ReleaseBuffer(n); }
     if (FAILED(hr)) return fail("The device changed. Listening", hr); Sleep(2);
   }
@@ -112,6 +118,6 @@ static int install(PCWSTR file) { SHELLEXECUTEINFOW x = {}; x.cbSize = sizeof x;
 int main() {
   int n = 0; wchar_t **a = CommandLineToArgvW(GetCommandLineW(), &n); CoInitializeEx(nullptr, COINIT_MULTITHREADED); std::wstring what = n > 1 ? a[1] : L"";
   if (what == L"list") return list(); if (n > 2 && what == L"set71") return setFormat(a[2], 8, MASK71, 24, 48000); if (n > 6 && what == L"format") return setFormat(a[2], _wtoi(a[3]), wcstoul(a[4], nullptr, 10), _wtoi(a[5]), _wtoi(a[6]));
-  if (n > 2 && what == L"default") return setDefault(a[2]); if (n > 2 && what == L"capture") return capture(a[2]); if (n > 2 && what == L"tone") return tone(a[2]); if (n > 2 && what == L"install") return install(a[2]);
+  if (n > 3 && what == L"volume") return setVolume(a[2], (float)_wtof(a[3])); if (n > 2 && what == L"default") return setDefault(a[2]); if (n > 2 && what == L"capture") return capture(a[2]); if (n > 2 && what == L"tone") return tone(a[2]); if (n > 2 && what == L"install") return install(a[2]);
   fprintf(stderr, "Unknown request.\n"); return 2;
 }
