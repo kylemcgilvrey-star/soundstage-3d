@@ -76,20 +76,22 @@ const gameDir = () => path.join(process.resourcesPath || '', 'surround'), helper
 const ask = (...a) => new Promise((ok, no) => { const t = Date.now(); execFile(helper(), a, { windowsHide: true, timeout: a[0] === 'install' ? 200000 : a[0] === 'tone' ? 20000 : 12000 }, (e, out, err) => { if (process.env.STAGE_TEST) console.log('helper', a[0], Date.now() - t + ' ms', e ? String(err).trim() || e.message : ''); e ? no(new Error(String(err).trim() || 'Windows did not answer in time. Try again, or restart the PC.')) : ok(out); }); }), askNow = (...a) => String(execFileSync(helper(), a, { windowsHide: true, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }));
 const lines = t => t.split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l)), virtual = list => list.find(d => /^CABLE Input/i.test(d.name)) || list.find(d => /VB-Audio Virtual Cable/i.test(d.name) && !/16 ?ch/i.test(d.name)) || null;
 let game = null;
+const altered = (list, n) => { const d = list.find(d => d.id === n.device); return d && (d.channels !== n.format.channels || d.mask !== n.format.mask); };
 function putBack() {
   if (!existsSync(noteFile())) return; try {
     const n = JSON.parse(readFileSync(noteFile(), 'utf8')), list = lines(askNow('list')), now = list.find(d => d.usual);
-    if (now?.id === n.device && list.some(d => d.id === n.was)) askNow('default', n.was); if (n.format && n.format.channels !== 8 && list.some(d => d.id === n.device)) askNow('format', n.device, ...[n.format.channels, n.format.mask, n.format.bits, n.format.rate].map(String));
+    if (now?.id === n.device && list.some(d => d.id === n.was)) askNow('default', n.was); if (n.format && altered(list, n) && list.some(d => d.id === n.device)) askNow('format', n.device, ...[n.format.channels, n.format.mask, n.format.bits, n.format.rate].map(String));
   } catch (e) { console.warn('sound settings', e.message); } rmSync(noteFile(), { force: true });
 }
 const gameStatus = async () => { if (!existsSync(helper())) return { supported: false }; const list = lines(await ask('list')); return { supported: true, device: virtual(list), usual: list.find(d => d.usual)?.name || '', canInstall: existsSync(cableSetup()), on: !!game }; };
 const stopGame = () => { const g = game; game = null; if (g) { g.port.close(); g.child.stdin.end(); setTimeout(() => g.child.kill(), 1500).unref(); } putBack(); };
 on('gameStatus', gameStatus);
-on('gameOn', async () => {
+on('gameOn', async (wide = true) => {      // wide: 7.1 for games. Otherwise plain stereo, for everything the PC plays.
+ 
   if (game) stopGame(); const list = lines(await ask('list')), d = virtual(list), was = list.find(x => x.usual); if (!d) throw new Error('The virtual 7.1 device is not installed yet.');
   await fs.writeFile(noteFile(), JSON.stringify({ device: d.id, was: was && was.id !== d.id ? was.id : null, format: { channels: d.channels, mask: d.mask, bits: d.bits, rate: d.rate } }));
   try {
-    await ask('set71', d.id); await ask('volume', d.id, '1'); await ask('default', d.id); const now = virtual(lines(await ask('list')));
+    await (wide ? ask('set71', d.id) : ask('format', d.id, '2', '3', '24', '48000')); await ask('volume', d.id, '1'); await ask('default', d.id); const now = virtual(lines(await ask('list')));
     const child = spawn(helper(), ['capture', d.id], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), { port1, port2 } = new MessageChannelMain(), me = { child, port: port1 }; let said = '';
     const format = await new Promise((ok, no) => {
       let head = Buffer.alloc(0), going = false, rest = Buffer.alloc(0); const step = { size: 0 }, late = setTimeout(() => no(new Error('The virtual device did not answer.')), 8000);
