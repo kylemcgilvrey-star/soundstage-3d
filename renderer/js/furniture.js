@@ -81,6 +81,12 @@ export function blocked(boxes, p, q, skip) {
     if (b === skip || Math.hypot(b.x - mx, b.z - mz) > b.r + half) continue; const u = local(b, p), v = local(b, q); if (inside(b, u) || inside(b, v)) continue; const t = through(b, u, v); if (!t) continue; const ways = detours(b, u, v, t), loss = f => Math.min(1, Math.max(.04, Math.sqrt(ways.reduce((a, far) => a + 1 / (1 + 40 * far * f / 343), 0))));
     lo *= 1 - b.thin * (1 - loss(220)); hi *= 1 - b.thin * (1 - loss(3500)); } return [lo, hi];
 }
+// Where a ray first meets a box, if that is nearer than `most`, and which way that side faces.
+export function hitBox(b, p, v, most) {
+  const x = p[0] - b.x, z = p[2] - b.z, vx = v[0] * b.cos - v[2] * b.sin, vz = v[0] * b.sin + v[2] * b.cos, P = [x * b.cos - z * b.sin, p[1], x * b.sin + z * b.cos], V = [vx, v[1], vz]; if (x * v[0] + z * v[2] > b.r) return null;
+  let t0 = 1e-4, t1 = most, k = -1; for (let i = 0; i < 3; i++) { const lo = i === 0 ? -b.hw : i === 1 ? b.y0 : -b.hd, hi = i === 0 ? b.hw : i === 1 ? b.y1 : b.hd; if (Math.abs(V[i]) < 1e-9) { if (P[i] <= lo || P[i] >= hi) return null; continue; } const a = ((V[i] > 0 ? lo : hi) - P[i]) / V[i], c = ((V[i] > 0 ? hi : lo) - P[i]) / V[i]; if (a > t0) { t0 = a; k = i; } if (c < t1) t1 = c; if (t0 >= t1) return null; }
+  if (k < 0) return null; const s = V[k] > 0 ? -1 : 1; return { t: t0, normal: k === 1 ? [0, s, 0] : k === 0 ? [s * b.cos, 0, -s * b.sin] : [s * b.sin, 0, s * b.cos] };
+}
 // What a wall is made of at the exact spot the sound hits it: a window, a rug, a curtain, or the wall itself.
 export function materialAt(patches, side, p, base) { let hit = base; for (const c of patches) if (c.side === side) { if (side === 'floor') { const x = p.x - c.x, z = p.z - c.z; if (Math.abs(x * c.cos - z * c.sin) < c.w / 2 && Math.abs(x * c.sin + z * c.cos) < c.d / 2) hit = c.s.a; } else if (Math.abs((side === 'front' || side === 'back' ? p.x : p.z) - c.at) < c.w / 2 && p.y > c.y0 && p.y < c.y1) hit = c.s.a; } return hit; }
 // Follows an echo back from the ear to the speaker, wall by wall, and returns every corner of its route.

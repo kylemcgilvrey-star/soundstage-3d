@@ -1,6 +1,6 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
-import { trace, drawIR, directIR, tailIR, bearing, face, RATE, REF, LAW } from './brir.js';
-import { apart } from './head.js'; import { responseOf, spillOf, powerOf, punchOf, stockSubs } from './speakers.js';
+import { trace, drawIR, directIR, tailIR, bearing, face, RATE, loudAt } from './brir.js';
+import { apart } from './head.js'; import { responseOf, powerOf, punchOf, stockSubs } from './speakers.js';
 import { partsOf, missingParts } from './feeds.js'; import { changedSub } from './sub.js'; import { rangesOf, toneFor, lessBass, toneFilter } from './tone.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
@@ -67,13 +67,12 @@ class Speaker {
     this.eq = BANDS.map(([fr, type]) => new BiquadFilterNode(c, { type, frequency: fr, Q: type === 'peaking' ? .8 : 0 })); this.shape = Array.from({ length: 4 }, () => f('peaking'));
     this.lag = new DelayNode(c, { maxDelayTime: .1, delayTime: 0 }); this.vol = g(0); this.meter = room.live ? new AnalyserNode(c, { fftSize: 512, smoothingTimeConstant: 0 }) : null;
     this.chain = [this.sum, ...this.hp, ...this.lp, ...this.shape, ...this.eq, this.lag, this.vol]; this.chain.reduce((a, b) => (a.connect(b), b));
-    this.wash = g(1); this.dull = new BiquadFilterNode(c, { type: 'highshelf', frequency: 2500 }); this.spill = 1; if (!room.real) { this.vol.connect(this.dull).connect(this.wash); this.wash.connect(room.send); } if (this.meter) this.vol.connect(this.meter);
+    this.wash = g(1); this.dull = new BiquadFilterNode(c, { type: 'highshelf', frequency: 2500 }); if (!room.real) { this.vol.connect(this.dull).connect(this.wash); this.wash.connect(room.send); } if (this.meter) this.vol.connect(this.meter);
   }
   set(s, mix, gain, T, plain) {
     const c = this.room.ctx, to = (p, v) => this.fresh ? p.setTargetAtTime(v, c.currentTime, T) : (p.value = v), nyq = c.sampleRate / 2 - 100;
     this.feeds.forEach((n, i) => to(n.gain, mix[i]));
     const all = responseOf(s, plain); [...this.hp, ...this.lp, ...this.shape].forEach((n, i) => { const [type, hz, q, gain] = all[i]; if (n.type !== type) n.type = type; to(n.frequency, Math.min(nyq, hz)); to(n.Q, q); to(n.gain, gain); });
-    const [spill, dull] = spillOf(s); this.spill = spill; to(this.dull.gain, dull);
     this.eq.forEach((n, i) => to(n.gain, s.eq[i]));
     to(this.lag.delayTime, s.delay / 1000); to(this.vol.gain, gain * (s.flip ? -1 : 1)); this.fresh = true;
   }
@@ -169,13 +168,13 @@ export class Room {
   }
   // Re-place any speaker whose position, aim or surroundings changed. Called ten times a second while things move.
   tick(t) {
-    this.clock = t; const state = this.state, { room, listener: me, speakers, phones } = state, base = JSON.stringify([room, me, phones.head, phones.ears, state.swapBack]);
-    for (const s of speakers) {
+    this.clock = t; const began = performance.now(), state = this.state, { room, listener: me, speakers, phones } = state, base = JSON.stringify([room, me, phones.head, phones.ears, state.swapBack]), waited = s => this.speakers.get(s.id)?.next || 0;
+    for (const s of this.live ? [...speakers].sort((a, b) => waited(a) - waited(b)) : speakers) {
       const p = poseAt(s, t, me, room), key = [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3), s.type, s.box, s.width, s.autoAim ? 'a' : s.yaw + '/' + s.pitch, base].join(), n = this.speakers.get(s.id);
       if (!n || n.key === key) continue;
-      if (this.real) { n.key = key; const b = bearing(p, me), near = (REF / Math.max(.3, b.r)) ** LAW; n.send(s.type === 'sub' ? RECEIVER[this.real].map(([, a]) => a === null ? LFE * near : 0) : panTo(b.az, b.el, this.real, state.swapBack).map(v => v * near)); continue; }
-      if (this.live && n.next > this.ctx.currentTime && n.slots.length) { this.pending = true; continue; }
-      n.key = key; n.next = this.ctx.currentTime + .09; const far = n.spill * (Math.max(.3, bearing(p, me).r) / REF) ** (1 - LAW); if (n.slots.length) n.wash.gain.setTargetAtTime(far, this.ctx.currentTime, .05); else n.wash.gain.value = far; n.tr = trace(this.ears, room, me, s, p);
+      if (this.real) { n.key = key; const b = bearing(p, me), near = loudAt(Math.max(.3, b.r)); n.send(s.type === 'sub' ? RECEIVER[this.real].map(([, a]) => a === null ? LFE * near : 0) : panTo(b.az, b.el, this.real, state.swapBack).map(v => v * near)); continue; }
+      if (this.live && n.slots.length && (n.next > this.ctx.currentTime || performance.now() - began > 25)) { this.pending = true; continue; }      // many at once are spread out, so the picture stays smooth
+      n.key = key; n.next = this.ctx.currentTime + .09; n.tr = trace(this.ears, room, me, s, p); for (const [param, v] of [[n.wash.gain, n.tr.wash], [n.dull.gain, n.tr.dull]]) if (n.slots.length) param.setTargetAtTime(v, this.ctx.currentTime, .05); else param.value = v;
       n.place(drawIR(this.ears, n.tr, me.yaw, phones.head / 100, this.head, this.head ? 'echo' : 'all')); n.echoFor = this.head; if (this.head) { if (!n.turn(this.head, state)) n.turned = null; } else n.unturn();
     }
   }
@@ -236,7 +235,7 @@ export async function matchTone(song, state, ears) {
 const FULL = 3; export function nearness(state) {
   const { room, listener, speakers } = bare(state), list = speakers.filter(s => s.type !== 'sub'), usual = Math.max(1.3, .35 * Math.min(room.w, room.d)); if (!list.length) return 1;
   // Added up over all speakers, so more and bigger ones are louder. A full surround setup is as loud as the song itself.
-  const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : ((usual / Math.max(.3, bearing(s, listener).r)) ** LAW * dB(s.vol + powerOf(s))) ** 2), 0) / FULL); return Math.min(1.6, Math.max(.03, g));
+  const g = Math.sqrt(list.reduce((a, s) => a + (s.mute ? 0 : (loudAt(Math.max(.3, bearing(s, listener).r)) / loudAt(usual) * dB(s.vol + powerOf(s))) ** 2), 0) / FULL); return Math.min(1.6, Math.max(.03, g));
 }
 // The gain that makes the room exactly as loud as the original song, judged on its loudest few seconds.
 export async function matchLoudness(song, state, ears, headphones, real = 0) {
