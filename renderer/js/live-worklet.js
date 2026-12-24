@@ -10,7 +10,7 @@ registerProcessor('live-split', class extends AudioWorkletProcessor {
 registerProcessor('driver', class extends AudioWorkletProcessor {
   static parameterDescriptors = [['drive', 0], ['low', 80], ['heat', 3]].map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
   constructor() { super(); this.d = new Driver(sampleRate); this.port.onmessage = () => { this.done = true; }; }
-  process([i], [o], p) { this.d.run(i[0] || quiet, o[0], 128, p.drive[0], p.low[0], p.heat[0]); return !this.done; }
+  process([i], [o], p) { if (!i[0] && this.d.rest(128)) return !this.done; this.d.run(i[0] || quiet, o[0], 128, p.drive[0], p.low[0], p.heat[0]); return !this.done; }
 });
 registerProcessor('limiter', class extends AudioWorkletProcessor {
   constructor({ processorOptions: o }) { super(); this.limit = new Limiter(o.channels, sampleRate); }

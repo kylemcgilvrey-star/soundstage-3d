@@ -1,6 +1,8 @@
 // One speaker pushed for real. Works on every sample. At low levels it does nothing you could hear, only the fraction of a percent every cone adds.
 export class Driver {
   constructor(rate) { this.rate = rate; this.hot = 0; this.a = this.b = 0; this.was = 0; this.low = 0; }
+  // Nothing to play: once the cone has come to rest only the coil cools down, so a silent speaker costs next to nothing.
+  rest(n) { if (Math.abs(this.a) + Math.abs(this.b) + Math.abs(this.was) > 1e-5) return false; this.a = this.b = this.was = 0; this.hot *= Math.exp(-n / (2.2 * this.rate)); return true; }
   run(x, y, n, drive, low, heat) {
     if (drive < 1e-4) { for (let i = 0; i < n; i++) y[i] = x[i]; return; }
     if (low !== this.low) { this.low = low; const w = 2 * Math.PI * low / this.rate; this.f = 2 * Math.sin(w / 2); } const cool = 1 / (2.2 * this.rate), worst = 10 ** (heat / 10) - 1, L = 1.2, L2 = L * L;
