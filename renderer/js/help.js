@@ -25,6 +25,7 @@ export const HELP = {
     'Put speakers where games expect them': 'Moves each channel’s speaker to the exact angle games are mixed for, all equally far from you.',
     'Space around you': ['Moves the sound out of your head and into the air around you. 0% is completely dry.', 'Dry', 'Open'], 'Keep the original tone': 'Rooms add bass and soften the treble. This takes most of that out and leaves the echo. Off is the full room.',
     'Turn your head': ['Which way you are facing. The sound turns around you, as in a real room.', 'Left', 'Right'], 'Ear height': ['How high your ears are above the floor.', 'Low', 'High'], 'Speakers follow when I change seats': 'On: the speakers keep their places around you. Off: they stay where they stand, and only you move.', 'Centre my seat': 'Puts you back in the middle of the room, facing the front.',
+    'Start this room over': 'Puts back the size, walls and furniture this room had at first. Your speakers stay. Ctrl+Z undoes it.',
     'Remove all': 'Takes out every piece of furniture. Ctrl+Z brings it back.',
   },
   thing: {
