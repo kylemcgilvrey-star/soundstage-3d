@@ -6,7 +6,7 @@
 export const STUFF = {
   fabric: { a: [.28, .6, .7], shine: .5 }, leather: { a: [.25, .3, .2], shine: .7 }, wood: { a: [.15, .1, .09], shine: .95 }, glass: { a: [.2, .06, .03], shine: 1 }, metal: { a: [.05, .04, .04], shine: 1 },
   books: { a: [.2, .35, .45], shine: .3 }, mattress: { a: [.35, .75, .85], shine: .4 }, leaves: { a: [.03, .15, .35], shine: .1 }, carpet: { a: [.08, .35, .65], shine: 1 }, foam: { a: [.3, .9, .97], shine: 1 }, curtain: { a: [.12, .5, .65], shine: 1 },
-  plaster: { a: [.12, .06, .05], shine: 1 }, stone: { a: [.02, .03, .04], shine: 1 }, canvas: { a: [.1, .12, .1], shine: .9 }, open: { a: [1, 1, 1], shine: 0 }, trap: { a: [.85, .95, .95], shine: .5 },
+  plaster: { a: [.12, .06, .05], shine: 1 }, stone: { a: [.02, .03, .04], shine: 1 }, canvas: { a: [.1, .12, .1], shine: .9 }, open: { a: [1, 1, 1], shine: 0 }, trap: { a: [.85, .95, .95], shine: .5 }, people: { a: [.25, .65, .8], shine: .3 }, stands: { a: [.2, .55, .65], shine: .4 },
 };
 const legs = (w, h, d, t = .05, m = 'wood') => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => [x * (w / 2 - t), 0, z * (d / 2 - t), t, h, t, m, 'leg']);
 const sofa = (w, h, d, m) => { const arm = .2, back = .24, seat = h * .5; return [[0, .08, .04, w, seat - .08, d - .08, m, 'soft'], [0, seat * .8, -(d - back) / 2, w, h - seat * .8, back, m, 'soft'], ...[-1, 1].map(s => [s * (w - arm) / 2, .08, .02, arm, seat + .1, d - .06, m, 'soft'])]; };
@@ -35,8 +35,22 @@ export const ITEMS = {
   picture: { name: 'Picture', group: 'On the wall', size: [.9, .6, .03], y: 1.3, wall: true, stuff: 'canvas', choose: ['canvas', 'glass'], color: '#d8b45e', parts: (w, h, d, m) => [[0, 0, 0, w, h, d, m, 'picture']] },
   walltv: { name: 'TV on the wall', group: 'On the wall', size: [1.45, .83, .06], y: .95, wall: true, stuff: 'glass', color: '#16181c', parts: (w, h, d) => [[0, 0, 0, w, h, d, 'glass', 'screen']] },
   trap: { name: 'Bass trap', group: 'Extras', size: [.45, 1.8, .45], stuff: 'trap', color: '#5e5a78', parts: (w, h, d) => [[0, 0, 0, w, h, d, 'trap', 'soft']] },
+  chair: { name: 'Plain chair', group: 'Seats', size: [.5, .9, .52], stuff: 'wood', choose: ['wood', 'fabric'], color: '#9a6a45', seat: true, parts: (w, h, d, m) => [[0, h * .48, 0, w, .05, d, m, 'top'], [0, h * .5, -d / 2 + .02, w, h * .5, .04, m, 'top'], ...legs(w, h * .48, d, .03)] },
+  // Things for a concert. `walk`: you can go up on it.
+  stage: { name: 'Stage', group: 'Concert', size: [20, 1.5, 12], stuff: 'wood', color: '#3a3336', walk: true, parts: (w, h, d) => [[0, 0, 0, w, h, d, 'wood', 'deck']] },
+  roof: { name: 'Stage roof with lights', group: 'Concert', size: [22, 13, 13], stuff: 'wood', color: '#8a8d94', bare: true, parts: (w, h, d) => [...[-1, 1].flatMap(x => [-1, 1].map(z => [x * (w / 2 - .4), 0, z * (d / 2 - .4), .8, h, .8, 'metal', 'truss'])), ...[-1, 0, 1].map(z => [0, h - .8, z * (d / 2 - .4), w, .8, .8, 'metal', 'truss']), ...[-1, 1].map(x => [x * (w / 2 - .4), h - .8, 0, .8, .8, d, 'metal', 'truss'])] },
+  tower: { name: 'Speaker tower', group: 'Concert', size: [2.4, 14, 2.4], stuff: 'wood', color: '#8a8d94', bare: true, parts: (w, h, d) => [...[-1, 1].flatMap(x => [-1, 1].map(z => [x * (w / 2 - .2), 0, z * (d / 2 - .2), .4, h, .4, 'metal', 'truss'])), [0, h, 0, w, .4, d, 'metal', 'truss']] },
+  wall: { name: 'Big video screen', group: 'Concert', size: [9, 5, .3], y: 2.2, stuff: 'glass', color: '#7cd0ff', parts: (w, h, d) => [[0, 2.2, 0, w, h, d, 'glass', 'led'], [-w * .45, 0, 0, .2, 2.2, .2, 'metal', 'leg'], [w * .45, 0, 0, .2, 2.2, .2, 'metal', 'leg']] },
+  crowd: { name: 'Crowd', group: 'Concert', size: [9, 1.5, 8], stuff: 'people', color: '#b06a5a', thin: .7, parts: (w, h, d) => [[0, 0, 0, w, h, d, 'people', 'people']] },
+  stands: { name: 'Seating stand', group: 'Concert', size: [24, 6, 10], stuff: 'stands', color: '#6d3340', seat: true, walk: true, parts: (w, h, d) => { const n = stepsOf(d); return Array.from({ length: n }, (_, k) => [0, 0, d / 2 - (k + .5) * d / n, w, h * (k + 1) / n, d / n, 'stands', 'row']); } },
+  mixer: { name: 'Mixing desk', group: 'Concert', size: [4, 1.1, 1.6], stuff: 'wood', color: '#2f3138', parts: (w, h, d) => [[0, 0, d * .1, w, h - .15, d * .6, 'wood', 'plain'], [0, h - .15, 0, w, .15, d * .8, 'metal', 'console']] },
+  fence: { name: 'Crowd barrier', group: 'Concert', size: [20, 1.1, .5], stuff: 'wood', color: '#9a9da5', bare: true, parts: (w, h, d) => [[0, 0, 0, w, h, .06, 'metal', 'fence']] },
+  band: { name: 'Band equipment', group: 'Concert', size: [10, 1.8, 4], y: 0, stuff: 'wood', color: '#c0392b', high: true, bare: true, parts: (w, h, d) => [[0, 0, 0, w, h, d, 'wood', 'band']] },
 };
-export const GROUPS = ['Seats', 'Tables', 'Storage and TV', 'On the wall', 'Extras'];
+export const stepsOf = d => Math.max(2, Math.round(d / .95));
+// How high the ground is where someone stands: on a stage or a stand it is higher.
+export function groundAt(room, x, z) { let y = 0; for (const it of room.items || []) if (ITEMS[it.type].walk) { const a = it.yaw * Math.PI / 180, u = (x - it.x) * Math.cos(a) - (z - it.z) * Math.sin(a), v = (x - it.x) * Math.sin(a) + (z - it.z) * Math.cos(a); for (const [px, py, pz, w, h, d] of partsOfItem(it)) if (Math.abs(u - px) <= w / 2 && Math.abs(v - pz) <= d / 2) y = Math.max(y, it.y + py + h); } return y; }
+export const GROUPS = ['Seats', 'Tables', 'Storage and TV', 'On the wall', 'Extras', 'Concert'];
 let n = 0; export const item = (type, x, z, yaw = 0, o = {}) => { const t = ITEMS[type]; return { id: 'f' + Date.now().toString(36) + (n++).toString(36), type, name: t.name, x, z, yaw, y: t.y || 0, w: t.size[0], h: t.size[1], d: t.size[2], stuff: t.stuff, color: t.color, ...o }; };
 
 const WALLS = { front: [0, 'z', -1], back: [180, 'z', 1], left: [90, 'x', -1], right: [-90, 'x', 1] };
@@ -46,7 +60,7 @@ export function settle(it, room) {
   if (t.wall) {
     const gap = { front: it.z + D / 2, back: D / 2 - it.z, left: it.x + W / 2, right: W / 2 - it.x }, side = Object.keys(gap).reduce((a, b) => gap[b] < gap[a] - 1e-6 ? b : a), long = side === 'front' || side === 'back'; it.wall = side; it.yaw = WALLS[side][0]; it.w = Math.min(it.w, (long ? W : D) - .02);
     if (long) { it.x = r3(c(it.x, (W - it.w) / 2)); it.z = r3(WALLS[side][2] * (D - it.d) / 2); } else { it.z = r3(c(it.z, (D - it.w) / 2)); it.x = r3(WALLS[side][2] * (W - it.d) / 2); } it.y = r3(Math.min(H - it.h, Math.max(0, it.y)));
-  } else { const a = it.yaw * Math.PI / 180, s = Math.abs(Math.sin(a)), k = Math.abs(Math.cos(a)); it.x = r3(c(it.x, W / 2 - (it.w * k + it.d * s) / 2)); it.z = r3(c(it.z, D / 2 - (it.w * s + it.d * k) / 2)); it.y = 0; } return it;
+  } else { const a = it.yaw * Math.PI / 180, s = Math.abs(Math.sin(a)), k = Math.abs(Math.cos(a)); it.x = r3(c(it.x, W / 2 - (it.w * k + it.d * s) / 2)); it.z = r3(c(it.z, D / 2 - (it.w * s + it.d * k) / 2)); it.y = t.high ? groundAt({ items: (room.items || []).filter(i => i !== it && i.type === 'stage') }, it.x, it.z) : 0; } return it;
 }
 export const partsOfItem = it => ITEMS[it.type].parts(it.w, it.h, it.d, it.stuff);
 
@@ -55,11 +69,11 @@ export const partsOfItem = it => ITEMS[it.type].parts(it.w, it.h, it.d, it.stuff
 let kept = [null, null]; export function solids(room) {
   if (!room.items?.length) return NONE; const key = JSON.stringify([room.items, room.w, room.d, room.h]); if (kept[0] === key) return kept[1]; const boxes = [], patches = [];
   for (const it of room.items) {
-    const t = ITEMS[it.type], a = it.yaw * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const t = ITEMS[it.type]; if (t.bare) continue; const a = it.yaw * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
     if (t.wall) { patches.push({ side: it.wall, at: it.wall === 'front' || it.wall === 'back' ? it.x : it.z, w: it.w, y0: it.y, y1: it.y + it.h, s: STUFF[it.stuff], it }); continue; } if (t.flat) { patches.push({ side: 'floor', x: it.x, z: it.z, cos, sin, w: it.w, d: it.d, s: STUFF[it.stuff], it }); continue; }
     for (const [x, y, z, w, h, d, m, look] of partsOfItem(it)) { if (look === 'leg') continue; const wx = it.x + x * cos + z * sin, wz = it.z - x * sin + z * cos, hw = w / 2, hd = d / 2, ex = Math.abs(cos) * hw + Math.abs(sin) * hd, ez = Math.abs(sin) * hw + Math.abs(cos) * hd;
       // Sound can't slip round a side that stands against a wall, the floor or the ceiling.
-      const shut = { top: y + h > room.h - .03, under: y < .15 }, near = (px, pz) => Math.abs(px) > room.w / 2 - .04 || Math.abs(pz) > room.d / 2 - .04; boxes.push({ x: wx, z: wz, cos, sin, hw, hd, y0: y, y1: y + h, s: STUFF[m], it, thin: m === 'leaves' ? t.thin : 1, shut: [near(wx - cos * hw, wz + sin * hw), near(wx + cos * hw, wz - sin * hw), shut.under, shut.top, near(wx - sin * hd, wz - cos * hd), near(wx + sin * hd, wz + cos * hd)], r: Math.hypot(ex, ez) }); }
+      const shut = { top: y + h > room.h - .03, under: y < .15 }, near = (px, pz) => Math.abs(px) > room.w / 2 - .04 || Math.abs(pz) > room.d / 2 - .04; boxes.push({ x: wx, z: wz, cos, sin, hw, hd, y0: y, y1: y + h, s: STUFF[m], it, row: look === 'row' ? w * (d + h * .3) : 0, thin: m === 'leaves' ? t.thin : 1, shut: [near(wx - cos * hw, wz + sin * hw), near(wx + cos * hw, wz - sin * hw), shut.under, shut.top, near(wx - sin * hd, wz - cos * hd), near(wx + sin * hd, wz + cos * hd)], r: Math.hypot(ex, ez) }); }
   } kept = [key, { boxes, patches }]; return kept[1];
 }
 const NONE = { boxes: [], patches: [] };
@@ -106,8 +120,8 @@ export function bounces(boxes, me, pos) {
 }
 // Extra sound soaked up by everything in the room, in the bass, mids and treble (square metres), less the wall it covers.
 export function soaked(room, wallOf) {
-  const { boxes, patches } = solids(room), A = [0, 0, 0]; for (const b of boxes) { const w = 2 * b.hw, d = 2 * b.hd, h = b.y1 - b.y0, s = b.shut, area = h * d * (!s[0] + !s[1]) + w * d * (!s[2] + !s[3]) + w * h * (!s[4] + !s[5]); for (let k = 0; k < 3; k++) A[k] += area * b.s.a[k] * (b.thin < 1 ? .7 : 1); }
+  const { boxes, patches } = solids(room), A = [0, 0, 0]; for (const b of boxes) { const w = 2 * b.hw, d = 2 * b.hd, h = b.y1 - b.y0, s = b.shut, area = h * d * (!s[0] + !s[1]) + w * d * (!s[2] + !s[3]) + w * h * (!s[4] + !s[5]), real = b.row || area; for (let k = 0; k < 3; k++) A[k] += real * b.s.a[k] * (b.thin < 1 ? .7 : 1); }
   for (const p of patches) { const area = p.side === 'floor' ? p.w * p.d : p.w * (p.y1 - p.y0), base = wallOf(p.side); for (let k = 0; k < 3; k++) A[k] += area * (p.s.a[k] - base[k]); } return A;
 }
 // Where the ears are when someone sits down on a piece of furniture.
-export function seatOn(it, spot = 0) { const a = it.yaw * Math.PI / 180, bed = it.type === 'bed', x = it.type === 'sectional' ? -it.w * .12 : spot * it.w / 3, z = bed ? -it.d / 2 + .45 : it.type === 'gaming' ? -.02 : it.type === 'sectional' ? -it.d / 2 + .5 : -it.d / 2 + .46; return { x: +(it.x + x * Math.cos(a) + z * Math.sin(a)).toFixed(3), y: +((bed ? .6 : it.type === 'gaming' ? .54 : it.h * .5) + .72).toFixed(2), z: +(it.z - x * Math.sin(a) + z * Math.cos(a)).toFixed(3), yaw: ((it.yaw + 180 + 540) % 360) - 180 }; }
+export function seatOn(it, spot = 0, row = 0) { if (it.type === 'stands') { const n = stepsOf(it.d), k = Math.min(n - 1, Math.max(0, row)), a = it.yaw * Math.PI / 180, x = spot * (it.w / 2 - .5), z = it.d / 2 - (k + .5) * it.d / n; return { x: +(it.x + x * Math.cos(a) + z * Math.sin(a)).toFixed(3), y: +(it.h * (k + 1) / n + 1.2).toFixed(2), z: +(it.z - x * Math.sin(a) + z * Math.cos(a)).toFixed(3), yaw: ((it.yaw + 180 + 540) % 360) - 180 }; } const a = it.yaw * Math.PI / 180, bed = it.type === 'bed', x = it.type === 'sectional' ? -it.w * .12 : spot * it.w / 3, z = bed ? -it.d / 2 + .45 : it.type === 'gaming' ? -.02 : it.type === 'sectional' ? -it.d / 2 + .5 : -it.d / 2 + .46; return { x: +(it.x + x * Math.cos(a) + z * Math.sin(a)).toFixed(3), y: +((bed ? .6 : it.type === 'gaming' ? .54 : it.h * .5) + .72).toFixed(2), z: +(it.z - x * Math.sin(a) + z * Math.cos(a)).toFixed(3), yaw: ((it.yaw + 180 + 540) % 360) - 180 }; }

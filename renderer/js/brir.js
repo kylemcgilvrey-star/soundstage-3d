@@ -1,8 +1,11 @@
-import { FFT } from './dsp.js'; import { patternOf, REACH } from './speakers.js'; import { solids, blocked, materialAt, route, bounces, soaked } from './furniture.js'; import { rays, AROUND, SLICE, SLICES, FROM, TO } from './rays.js';
+import { FFT } from './dsp.js'; import { patternOf, REACH, carry } from './speakers.js'; import { solids, blocked, materialAt, route, bounces, soaked } from './furniture.js'; import { rays, AROUND, SLICE, SLICES, FROM, TO } from './rays.js';
 // The room model: works out what each ear hears from a speaker at a given spot.
 export const SPEED = 343, RATE = 48000, IR_LEN = 4608, REF = 2, LAW = 1.25;     // REF: distance in metres at which a speaker is at 0 dB. LAW 1 is real life, 6 dB quieter for every doubling of the distance. A little more, 7.5 dB, makes moving closer easier to hear
 // Further away than REF it follows real life, or speakers across the room sink into their own echo.
 export const loudAt = r => (REF / r) ** (r < REF ? LAW : 1), extra = r => loudAt(r) * r / REF;
+// Arenas and fields need more time: their first echoes come back later, and the sound itself takes a while to reach you. Everything is stretched to match,
+// and what is further than 12 m away starts counting when its sound is nearly there.
+export const stretch = room => room.w * room.d * room.h > 5200 ? 3.5 : 1, leadOf = r => r > 12 ? Math.floor((r - 6) / SPEED * RATE) : 0;
 
 export class Ears {
   constructor(buf) {
@@ -62,7 +65,7 @@ export const MATERIALS = {
   carpet: { name: 'Thick carpet', a: [.1, .35, .65] }, wood: { name: 'Wood', a: [.18, .1, .09] },
   plaster: { name: 'Plasterboard', a: [.2, .07, .06] }, brick: { name: 'Brick', a: [.03, .04, .07] },
   concrete: { name: 'Concrete', a: [.01, .02, .03] }, glass: { name: 'Glass', a: [.25, .08, .03] },
-  tile: { name: 'Acoustic tile', a: [.35, .65, .7] }, seats: { name: 'Audience', a: [.4, .75, .85] }, open: { name: 'Open air', a: [.999, .999, .999] },
+  tile: { name: 'Acoustic tile', a: [.35, .65, .7] }, seats: { name: 'Audience', a: [.4, .75, .85] }, grass: { name: 'Grass', a: [.12, .4, .7] }, open: { name: 'Open air', a: [.999, .999, .999] },
 };
 export const SURFACES = ['left', 'right', 'floor', 'ceiling', 'front', 'back'];
 export const alpha = (room, s) => MATERIALS[room[s]]?.a || MATERIALS.plaster.a;
@@ -76,7 +79,7 @@ export function turnedBack(a, cos) { let z = known.get(a); if (!z) known.set(a, 
 // No real wall is a mirror. Part of the sound scatters and joins the lasting echo instead of coming back as one sharp reflection.
 const MIRROR = [.04, .12, .28].map(s => Math.sqrt(1 - s)), ROUGH = [.25, .55, .65].map(s => Math.sqrt(1 - s));
 // What one wall leaves of a sound: [bass, middle, treble].
-export function bounce(a, cos) { const m = a === MATERIALS.seats.a ? ROUGH : MIRROR, v = [turnedBack((a[0] + a[1]) / 2, cos), turnedBack(a[1], cos), turnedBack((a[1] + a[2]) / 2, cos)]; return v.map((x, i) => x * m[i]); }
+export function bounce(a, cos) { const m = a === MATERIALS.seats.a || a === MATERIALS.grass.a ? ROUGH : MIRROR, v = [turnedBack((a[0] + a[1]) / 2, cos), turnedBack(a[1], cos), turnedBack((a[1] + a[2]) / 2, cos)]; return v.map((x, i) => x * m[i]); }
 const FACES = { left: 'dx', right: 'dx', floor: 'dy', ceiling: 'dy', front: 'dz', back: 'dz' };
 
 // Direction of a point as the listener hears it.
@@ -132,18 +135,19 @@ function openAir(room, me, s, pos) {
 
 // Every way the sound gets from a speaker to your seat, and how loud each is. This is the slow part, and turning your head
 // doesn't change it. drawIR then makes it into what each ear hears.
-export function trace(ears, room, me, s, pos) {
+// `reuse`: an earlier result whose rays are still near enough. The exact part is quick, so it can follow you as you walk.
+export function trace(ears, room, me, s, pos, reuse) {
   if (room.raw) return openAir(room, me, s, pos);
   const bass = room.echo > 0 && room.modes > 0 ? bassIR(ears, room, me, pos) : null, list = [], aim = aimOf(s, pos, me), { taps } = ears, pattern = patternOf(s), poles = [pattern.low, pattern.high].map(f => Math.exp(-2 * Math.PI * f / RATE)); if (bass && pattern.dipole) for (let i = 0; i < bass.length; i++) bass[i] *= .58;
-  const echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), near0 = loudAt(r0), tilt = extra(r0);
+  const echo = room.echo, r0 = Math.max(.3, bearing(pos, me).r), grow = stretch(room), len = Math.round(IR_LEN * grow), wait = leadOf(r0), near0 = loudAt(r0), tilt = extra(r0);
   const { boxes, patches } = solids(room), full = boxes.length + patches.length > 0, all = paths(room, me, pos, echo > 0 ? 2 : 0); if (echo > 0 && boxes.length) for (const q of bounces(boxes, me, pos)) all.push({ ...q.image, hits: ['item'], q });
   for (const p of all) {
-    const b = bearing(p, me), direct = !p.hits.length, q = p.q; if (b.r / SPEED * RATE > IR_LEN - taps - 60) continue;
+    const b = bearing(p, me), direct = !p.hits.length, q = p.q; if (b.r / SPEED * RATE - wait > len - taps - 60) continue;
     // angle between where the speaker points and where this path leaves it
     const far = q ? Math.hypot(q.hit.x - pos.x, q.hit.y - pos.y, q.hit.z - pos.z) || 1 : 0, u = q ? [(q.hit.x - pos.x) / far, (q.hit.y - pos.y) / far, (q.hit.z - pos.z) / far] : [-b.dx, -b.dy, -b.dz].map((v, i) => (p.flip[i] ? -v : v) / b.r);
     let [lo, mid, hi] = pattern.at(aim, u); const through = (l, h) => { lo *= l; hi *= h; mid *= Math.sqrt(l * h); };
     // Loudness falls with distance as it does in a real room, and air soaks up some treble on the way.
-    const base = direct ? near0 : REF / Math.max(.35, b.r) * echo * tilt * (b.r - r0 > .008 * SPEED ? Math.min(1, REF / r0) ** CLEAR : 1); lo *= base; mid *= base; hi *= base * 10 ** (-.06 * Math.max(-1.5, Math.min(14, b.r - REF)));
+    const base = direct ? near0 : REF / Math.max(.35, b.r) * echo * tilt * (b.r - r0 > .008 * SPEED ? Math.min(1, REF / r0) ** CLEAR : 1); lo *= base; mid *= base; hi *= base * 10 ** (-.005 * Math.max(-1.5, b.r - REF)); { const c = carry(s, b.r); lo *= c[0]; mid *= c[1]; hi *= c[2]; }      // a tenth of a dB for every metre of air
     // What stands in the way, and what the sound meets where it hits a wall: a window, a rug, a curtain.
     let by = null; if (q) { through(q.lo, q.hi); through(...blocked(boxes, pos, q.hit, q.box)); through(...blocked(boxes, q.hit, me, q.box)); }
     else if (full) { by = route(room, me, p); for (let i = 1; i < by.pts.length; i++) { through(...blocked(boxes, by.pts[i - 1], by.pts[i])); } if (by.sides.length !== p.hits.length) by = null; }
@@ -151,34 +155,34 @@ export function trace(ears, room, me, s, pos) {
     if (Math.max(Math.abs(lo), Math.abs(mid), Math.abs(hi)) < 1e-3) continue;
     list.push({ r: b.r, dx: b.dx, dy: b.dy, dz: b.dz, lo, mid, hi, direct, poles });
   }
-  if (!(echo > 0)) return { list, bass, wash: 1, dull: 0 };
+  if (!(echo > 0)) return { list, bass, wait, len, wash: 1, dull: 0 };
   // Everything else comes from the rays: what scatters, and what bounces more than twice.
-  const { heard, late, until } = rays(room, me, pos, aim, pattern, { wall: s => alpha(room, s), back: sentBack, rough: a => a === MATERIALS.seats.a ? LOOSE[1] : LOOSE[0], speed: SPEED }), far = Math.min(1, REF / r0) ** CLEAR, scale = (REF * echo * tilt * far * DRY) ** 2, times = reverbTimes(room);
+  const shot = reuse?.shot?.wait === wait ? reuse.shot : { wait, me: { x: me.x, y: me.y, z: me.z }, ...rays(room, me, pos, aim, pattern, { wall: s => alpha(room, s), back: sentBack, rough: a => a === MATERIALS.seats.a || a === MATERIALS.grass.a ? LOOSE[1] : LOOSE[0], speed: SPEED, start: wait / RATE, slice: SLICE * grow }) }, { late, until } = shot, heard = Float32Array.from(shot.heard), far = Math.min(1, REF / r0) ** CLEAR, scale = (REF * echo * tilt * far * DRY) ** 2, times = reverbTimes(room);
   for (let i = 0; i < heard.length; i++) heard[i] *= scale * (i % 3 ? 1 : 1 - .6 * Math.min(1, room.modes || 0));
   // The lasting echo is one sound shared by all speakers. How strong it is for this one, and how bright, is what the rays say.
-  const ratio = b => { const { t, a, A } = times[b], k = 13.82 / Math.min(4, t), due = 16 * Math.PI * (1 - a) / A / REACH[b] * (Math.exp(-k * FROM) - Math.exp(-k * until)); return due > 1e-5 ? Math.max(.1, Math.min(4, late[b] / due)) : 1; }, mid = ratio(1);
-  return { list, bass, heard, soonest: r0 / SPEED, wash: Math.sqrt(mid) * tilt * far * DRY, dull: Math.max(-8, Math.min(6, 10 * Math.log10(ratio(2) / mid))) };
+  const ratio = b => { const { t, a, A } = times[b], k = 13.82 / Math.min(4, t), due = 16 * Math.PI * (1 - a) / A / REACH[b] * (Math.exp(-k * FROM * grow) - Math.exp(-k * until)); return due > 1e-5 ? Math.max(.1, Math.min(4, late[b] / due)) : 1; }, mid = ratio(1);
+  return { list, bass, heard, shot, wait, len, soonest: r0 / SPEED - wait / RATE, wash: Math.sqrt(mid) * tilt * far * DRY, dull: Math.max(-8, Math.min(6, 10 * Math.log10(ratio(2) / mid))) };
 }
 // On headphones, echo is heard as distance much sooner than in a real room. So all of it is kept a little below the bare sums, and far speakers
 // lose some more, except for what arrives within 8 ms, which the ear melts into the speaker itself.
 const DRY = .9, CLEAR = .7, LOOSE = [MIRROR, ROUGH].map(m => m.map(v => 1 - v * v)), sentBack = (a, cos) => a.map(v => turnedBack(v, cos) ** 2);
 // Draws what the rays found: many small echoes from twelve directions, each through the ear response for its direction.
-function addRays(ears, { heard, soonest }, yaw, headSize, head, [L, R]) {
-  const { taps } = ears, poles = [450, 3500].map(f => Math.exp(-2 * Math.PI * f / RATE)), step = SLICE / 2 * RATE, first = soonest * RATE + 24; let seed = 977; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+function addRays(ears, { heard, soonest, len }, yaw, headSize, head, [L, R]) {
+  const { taps } = ears, poles = [450, 3500].map(f => Math.exp(-2 * Math.PI * f / RATE)), grow = len / IR_LEN, step = SLICE / 2 * RATE * grow, first = soonest * RATE + 24; let seed = 977; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   AROUND.forEach((u, s) => {
     const bands = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(([lo, mid, hi]) => { const o = [new Float32Array(taps + 80), new Float32Array(taps + 80)]; addPath(ears, { r: 2, dx: 2 * u[0], dy: 2 * u[1], dz: 2 * u[2], lo, mid, hi, poles }, yaw, headSize, head, o, taps + 80, 8); return o; });
     for (let i = 0; i < SLICES * 2; i++) {
-      const at = Math.floor((i + rnd()) * step) + 24, sign = rnd() < .5 ? -1 : 1, t = at / RATE, k = (s * SLICES + (i >> 1)) * 3, fade = t < FROM ? 1 : t > TO ? 0 : (TO - t) / (TO - FROM); if (at < first || !fade) continue;
+      const at = Math.floor((i + rnd()) * step) + 24, sign = rnd() < .5 ? -1 : 1, t = at / RATE / grow, k = (s * SLICES + (i >> 1)) * 3, fade = t < FROM ? 1 : t > TO ? 0 : (TO - t) / (TO - FROM); if (at < first || !fade) continue;
       const [a, b, c] = [0, 1, 2].map(j => sign * Math.sqrt(heard[k + j] / 2 * fade)); if (Math.abs(a) + Math.abs(b) + Math.abs(c) < 1e-5) continue;
-      for (let ear = 0; ear < 2; ear++) { const out = ear ? R : L, x = bands[0][ear], y = bands[1][ear], z = bands[2][ear], n = Math.min(x.length, IR_LEN - at + 8); for (let q = 0; q < n; q++) out[at - 8 + q] += a * x[q] + b * y[q] + c * z[q]; }
+      for (let ear = 0; ear < 2; ear++) { const out = ear ? R : L, x = bands[0][ear], y = bands[1][ear], z = bands[2][ear], n = Math.min(x.length, L.length - at + 8); for (let q = 0; q < n; q++) out[at - 8 + q] += a * x[q] + b * y[q] + c * z[q]; }
     }
   });
 }
 // yaw is which way the seat faces. head, if given, is how the head is turned from there: a 3 by 3 matrix (see head.js).
 // part 'echo' leaves out the straight path, which directIR then makes on its own, because that is quick enough to follow a head.
 export function drawIR(ears, traced, yaw, headSize = 1, head = null, part = 'all') {
-  const { list, bass } = traced, len = Math.max(IR_LEN, bass?.length || 0), L = new Float32Array(len), R = new Float32Array(len);
-  for (const p of list) if (part === 'all' || !p.direct) addPath(ears, p, yaw, headSize, head, [L, R], IR_LEN, (p.at ?? p.r) / SPEED * RATE + 24);
+  const { list, bass, wait = 0 } = traced, size = traced.len || IR_LEN, len = Math.max(size, bass?.length || 0), L = new Float32Array(len), R = new Float32Array(len);
+  for (const p of list) if (part === 'all' || !p.direct) addPath(ears, p, yaw, headSize, head, [L, R], size, (p.at ?? p.r) / SPEED * RATE + 24 - wait);
   if (traced.heard) addRays(ears, traced, yaw, headSize, head, [L, R]);
   if (bass) for (let i = 0; i < bass.length; i++) { L[i] += bass[i]; R[i] += bass[i]; }
   return [L, R];
@@ -228,7 +232,7 @@ export function reverbTimes(room) {
 
 // The long tail after the early echoes, matched to the room's size and surfaces.
 export function tailIR(room) {
-  const bands = reverbTimes(room), longest = Math.min(4, Math.max(...bands.map(b => b.t))), n = Math.max(2400, Math.round(longest * 1.1 * RATE));
+  const grow = stretch(room), bands = reverbTimes(room), longest = Math.min(4, Math.max(...bands.map(b => b.t))), n = Math.max(Math.round(4800 * grow), Math.round(longest * 1.1 * RATE));
   const L = new Float32Array(n), R = new Float32Array(n); if (room.echo <= 0) return [new Float32Array(128), new Float32Array(128)];
   let seed = 20231; const rnd = () => (seed = seed * 16807 % 2147483647) / 1073741823.5 - 1;
   const pl = Math.exp(-2 * Math.PI * 450 / RATE), ph = Math.exp(-2 * Math.PI * 3500 / RATE);
@@ -245,7 +249,7 @@ export function tailIR(room) {
       }
     }
     const g = Math.sqrt(energy * (b ? 1 : 1 - .6 * Math.min(1, room.modes || 0)) / sum) * room.echo;
-    for (let i = 0; i < n; i++) { const s = i / RATE, f = s < FROM ? 0 : s > TO ? 1 : (s - FROM) / (TO - FROM), q = Math.sqrt(f) * g; L[i] += x[0][i] * q; R[i] += x[1][i] * q; }
+    for (let i = 0; i < n; i++) { const s = i / RATE / grow, f = s < FROM ? 0 : s > TO ? 1 : (s - FROM) / (TO - FROM), q = Math.sqrt(f) * g; L[i] += x[0][i] * q; R[i] += x[1][i] * q; }
   });
   return [L, R];
 }

@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.13.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.14.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -38,6 +38,10 @@ Where no figure was published, such as how much deeper one cabinet reaches than 
 ## The room designer
 
 Set the exact size in feet or metres, choose what each surface is made of, and add furniture. Furniture (`furniture.js`) blocks and dulls sound that has to pass through it, reflects some of it, soaks up echo, and changes how the room rings; seats set where your ears are. `brir.js` works out the sound from this. Rooms are rectangular. Everything is saved with the setup.
+
+`amp.js` works out how loud the setup would be at the seat, in dB, and how close each speaker is to its limit. `amp-core.js` runs on every speaker and adds what pushing it does: the coil heats up and loses up to 5 dB (Sound on Sound measured 3 to 5 dB for small speakers), deep notes at the end of the cone's travel disturb everything else, and the amplifier runs out. Real changes in level are kept within a safe range, and the rest is hinted at with the ear's own loudness curves (after ISO 226). `test/amp.test.mjs` prints the distortion.
+
+The two concerts (`CONCERTS` in `setups.js`) bring their own speakers. A line array counts as one tall source: close by it fades 3 dB per doubling of the distance instead of 6 (`carry` in `speakers.js`). In rooms above 5,200 cubic metres the first echoes get 3.5 times as much time (`stretch` in `brir.js`), and sound from more than 12 m away passes through a plain delay first (`leadOf`). `walk.js` is the walking view: while you walk, the exact paths are redone at once and the rays every half metre.
 
 Walls send sound back depending on the angle it arrives at, and scatter part of it. The amount of lasting echo follows the standard formula for the room's size, its surfaces and how narrowly each speaker aims; `test/furniture.test.mjs` checks this. Everything after the first exact echoes comes from `rays.js`: 256 rays per speaker leave it as strongly as it really plays in each direction, bounce and scatter off walls and furniture in three bands, and report how much reaches the seat, when and from where (`test/rays.test.mjs` compares this with room acoustics). Close by, speakers get 7.5 dB quieter for every doubling of the distance (6 is real life; `LAW` in `brir.js`), and from 2 m on 6 dB, and `nearness` in `engine.js` keeps the automatic loudness from undoing that. New furnished rooms start at 80% echo.
 

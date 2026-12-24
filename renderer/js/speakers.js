@@ -16,8 +16,12 @@ export const TYPES = {
   ceiling: { power: -6, name: 'Ceiling speaker', box: 'ported', hp: 90, lp: 17500, width: 110, tall: 1, mid: [130, 130], shape: [], size: [.3, .08, .3], note: 'A 6-inch woofer in a small can. Little below 90 Hz.' },
   sub: { power: 0, name: 'Subwoofer', box: 'ported', hp: 22, lp: 100, width: 360, tall: 1, mid: [360, 360], shape: [], size: [.44, .46, .44], note: 'Deep bass only, equally loud all round.' },
   horn: { power: 3, name: 'Stage horn', box: 'ported', hp: 56, lp: 18000, width: 90, tall: .55, mid: [105, 90], shape: [['peaking', 2600, 1.5, .8]], size: [.48, .8, .46], note: '15-inch woofer and a horn. Aims its sound at the crowd, with less spill and less echo.' },
+  array: { power: 33, name: 'Line array, 12 boxes', box: 'ported', hp: 45, lp: 19000, width: 110, tall: .36, mid: [110, 45], shape: [['peaking', 3200, 1, .8]], size: [1.35, 4.4, .55], line: 4.4, note: 'Twelve concert boxes hung in a curve, as beside every big stage. They act as one tall source, so the sound hardly fades as you walk away from the stage.' },
+  array8: { power: 29, name: 'Line array, 8 boxes', box: 'ported', hp: 52, lp: 19000, width: 110, tall: .4, mid: [110, 55], shape: [['peaking', 3200, 1, .8]], size: [1.1, 2.6, .48], line: 2.6, note: 'A shorter hang for the sides, or for towers halfway down a field.' },
   radio: { power: -14, name: 'Old radio', box: 'open', hp: 130, lp: 5500, width: 150, tall: 1, mid: [170, 170], shape: [['peaking', 190, 2, 1.2], ['peaking', 1800, 4, .8]], size: [.42, .28, .2], note: 'One paper cone in a wooden case with an open back.' },
 };
+// Boxes in a line add up differently close by: there, sound fades only 3 dB for every doubling of the distance. Where that ends depends on the length of the line and the pitch.
+export const carry = (s, r) => { const L = TYPES[s.type]?.line; return L ? [Math.min(3 * L, .3 * L * L), Math.min(6 * L, L * L), Math.min(8 * L, 1.6 * L * L)].map(end => Math.sqrt(Math.min(1, r / end))) : [1, 1, 1]; };
 export const powerOf = s => s.type === 'sub' ? subDesign(s).loud : (TYPES[s.type] || TYPES.monitor).power;
 // How loud it plays among the others. fit: what evened out a ready-made setup's own mix of big and small speakers, as a receiver does.
 export const punchOf = s => powerOf(s) + (s.fit || 0);
@@ -32,7 +36,7 @@ export const BOXES = {
   open: { name: 'Open back', deep: 1.6, hp: [[.95, -3.01], [.45, -6]], dipole: true, note: 'No box at all. Plays forwards and backwards but hardly to the sides, so it wakes up the room’s bass much less. Little deep bass.' },
   bandpass: { name: 'Bandpass', deep: 1.15, hp: [[1, BUTTER[0]], [1, BUTTER[1]]], peak: 3, note: 'The woofer is hidden inside and only ports are open. Loud in a narrow range: boomy, one-note bass.' },
 };
-export const boxesFor = type => ({ sub: ['ported', 'sealed', 'radiator', 'bandpass', 'line'], tower: ['ported', 'sealed', 'radiator', 'line', 'open'], sat: ['sealed', 'ported', 'radiator'], ceiling: ['ported', 'sealed', 'open'], horn: ['ported', 'sealed'], radio: ['open', 'sealed', 'ported'] })[type] || ['ported', 'sealed', 'radiator', 'line', 'open'];
+export const boxesFor = type => ({ sub: ['ported', 'sealed', 'radiator', 'bandpass', 'line'], tower: ['ported', 'sealed', 'radiator', 'line', 'open'], sat: ['sealed', 'ported', 'radiator'], ceiling: ['ported', 'sealed', 'open'], horn: ['ported', 'sealed'], array: ['ported'], array8: ['ported'], radio: ['open', 'sealed', 'ported'] })[type] || ['ported', 'sealed', 'radiator', 'line', 'open'];
 // The factory settings of a speaker, with its usual cabinet or another.
 export function stock(type, box) { const t = TYPES[type]; box = boxesFor(type).includes(box) ? box : t.box; return { box, hp: Math.max(21, Math.round(t.hp * BOXES[box].deep / BOXES[t.box].deep)), lp: t.lp, width: t.width, ...(type === 'sub' ? subStock(box) : {}) }; }
 // Subwoofers as they come from the factory. The app evens out the bass with these, so that what you build yourself stays audible.
@@ -54,7 +58,7 @@ export function responseOf(s, plain = false) {
 // Bass wraps around the cabinet, so it is as loud behind as in front. How far up that goes depends on how wide the cabinet is.
 export function patternOf(s) {
   const t = TYPES[s.type] || TYPES.monitor, dipole = !!(BOXES[s.box] || BOXES[t.box]).dipole, grow = s.width / t.width, wide = v => Math.max(12, Math.min(360, v * (grow > 1 ? grow : 1))) / 2, w = Math.max(12, s.width / 2), th = Math.max(12, s.width * t.tall / 2), mh = wide(t.mid[0]), mv = wide(t.mid[1]);
-  return { dipole, low: 115 / t.size[0], high: 3500, at(aim, u) {
+  return { dipole, low: 115 / Math.min(.6, t.size[0]), high: 3500, at(aim, u) {
     const cos = Math.max(-1, Math.min(1, aim[0] * u[0] + aim[1] * u[1] + aim[2] * u[2])), flat = Math.hypot(aim[0], aim[2]), right = flat > 1e-3 ? [-aim[2] / flat, 0, aim[0] / flat] : [1, 0, 0], up = [right[1] * aim[2] - right[2] * aim[1], right[2] * aim[0] - right[0] * aim[2], right[0] * aim[1] - right[1] * aim[0]];
     const x = u[0] * right[0] + u[1] * right[1] + u[2] * right[2], y = u[0] * up[0] + u[1] * up[1] + u[2] * up[2], side = Math.hypot(x, y) || 1, spread = (a, h, v) => Math.exp(-Math.LN2 * (a * Math.hypot(x / side / h, y / side / v)) ** 2), off = Math.acos(cos) * 180 / Math.PI;
     if (dipole) { const k = Math.min(off, 180 - off); return [cos, cos * (.3 + .7 * spread(k, mh, mv)), cos >= 0 ? .04 + .96 * spread(off, w, th) : -.4 * spread(k, w, th)]; }

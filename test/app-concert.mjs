@@ -1,0 +1,15 @@
+// Both concerts: they load, play, can be walked through, and give your room back afterwards.
+import assert from 'node:assert';
+export default async ({ app, p, shot, wait, log }) => {
+  const pick = name => app(n => { [...document.querySelectorAll('.cards button')].find(b => b.textContent.startsWith(n)).click(); }, name), level = () => p.textContent('#ampSays'), type = () => app(() => __app.S.speakers.map(s => s.type).join());
+  await p.click('#tabs [data-k=room]'); await wait(300); const mine = await type(); await p.click('#loop');
+  for (const [name, k] of [['Indoor arena', 'arena'], ['Outdoor festival', 'festival']]) {
+    await pick(name); await wait(2500); await p.click('#tabs [data-k=room]'); await wait(300); log(name, await level(), await app(() => [__app.S.layout, __app.S.speakers.length, __app.S.room.items.length])); assert.match(await type(), /array/); await shot(k); const t = Date.now(); await app(() => __app.play(true)); await wait(3500); const heard = await app(() => { const b = new Float32Array(1024); return __app.room.scope.map(a => { a.getFloatTimeDomainData(b); return Math.max(...b.map(Math.abs)); }); }); log('heard', heard, 'auto', await app(() => __app.S.autoGain)); assert(Math.min(...heard) > .001);
+    await p.click('#walkBtn'); await p.mouse.move(700, 400); await wait(3000); await shot(k + '-walk'); const go = async (x, z, yaw, n, pitch = .12) => { await app(([x, z, yaw, pitch]) => { Object.assign(__app.S.listener, { x, z }); __app.stage.walker.yaw = yaw; __app.stage.walker.pitch = pitch; __app.stage.touch(3000); }, [x, z, yaw, pitch]); await wait(1500); await shot(k + n); log(n, await level(), await app(() => +__app.S.listener.y.toFixed(2))); };
+    if (k === 'arena') { await go(0, -20.3, 0, '-front', .2); await go(3, -27, Math.PI, '-stage', 0); assert((await app(() => __app.S.listener.y)) > 3, 'not on the stage'); await go(-20, 0, -1.2, '-stand', -.1); await p.keyboard.press('e'); await wait(600); await shot('arena-seat'); assert(await app(() => __app.stage.walker.sat)); } else { await go(0, 40, 0, '-back', .08); await go(6, -47, .1, '-front', .25); }
+    await app(() => __app.play(false)); await p.click('#walkBtn'); await wait(600);
+  }
+  // Kept the way it was left, down to every box.
+  await p.click('#tabs [data-k=room]'); await wait(300); const look = () => app(() => JSON.stringify([__app.S.speakers.map(s => [s.type, s.x, s.y, s.z, s.yaw, s.delay, s.vol, s.driver]), __app.S.room.items.map(i => [i.type, i.x, i.y, i.z, i.w, i.h, i.d])])), was = await look(); await pick('Indoor arena'); await wait(1500); await p.click('#tabs [data-k=room]'); await wait(300); await pick('Outdoor festival'); await wait(1500); const [now, then] = [JSON.parse(await look()).flat(), JSON.parse(was).flat()]; now.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(then[i])) log('changed', then[i], 'to', x); }); assert.deepEqual(now, then);
+  await p.click('#tabs [data-k=room]'); await wait(300); await pick('Living room'); await wait(700); log('after', await type()); assert(!/array/.test(await type()));
+};
