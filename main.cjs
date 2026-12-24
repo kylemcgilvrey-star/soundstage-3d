@@ -145,19 +145,30 @@ on('packGet', async () => {
   } catch (e) { if (stop.signal.aborted) return false; throw e.cause || e.name === 'AbortError' || /net::|fetch|terminated|aborted/i.test(e.message) ? new Error('The download stopped. Check the internet connection and try again: it carries on where it left off.') : e; } finally { getting = null; }
 });
 on('packStop', () => getting?.abort());
-let ai = null, aiId = 0, useGpu = process.platform === 'win32'; const waiting = new Map();
+// What went wrong, for when a song can't be separated. Kept in the app's data folder and shown in the app.
+const note = async t => { const f = path.join(app.getPath('userData'), 'separator.log'); try { if ((await fs.stat(f).catch(() => null))?.size > 1e5) await fs.rm(f); await fs.appendFile(f, `${new Date().toISOString()} ${t}\n`); } catch { /* not worth stopping for */ } };
+on('partsNote', t => note(String(t).slice(0, 500)));
+let ai = null, aiId = 0; const waiting = new Map(), GPU = process.platform === 'win32' || !!(process.env.STAGE_TEST && process.env.BREAK), gpuTrouble = new Map();      // model: how often the graphics card failed it
 function startAi() {
-  const own = path.join(aiDir(), 'node.exe'), child = spawn(app.isPackaged ? own : process.env.NODE || 'node', [path.join(aiDir(), 'splitter.cjs')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }), me = { child, known: new Set() };
-  frames.receive(child.stdout, (m, parts) => { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); clearTimeout(w.t); m.error ? w.no(new Error(m.error)) : w.ok({ on: m.ok, ms: m.ms, parts }); });
-  const gone = () => { if (ai === me) ai = null; for (const [id, w] of waiting) if (w.me === me) { waiting.delete(id); clearTimeout(w.t); w.no(Object.assign(new Error('The separator stopped.'), { died: true })); } };
-  child.on('error', gone); child.on('exit', gone); child.stdin.on('error', () => {});
-  me.ask = (msg, ms, arrays) => new Promise((ok, no) => { const id = ++aiId; waiting.set(id, { ok, no, me, t: setTimeout(() => child.kill(), ms) }); frames.send(child.stdin, { id, ...msg }, arrays); }); return me;
+  const own = path.join(aiDir(), 'node.exe'), child = spawn(app.isPackaged ? own : process.env.NODE || 'node', [path.join(aiDir(), 'splitter.cjs')], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }), me = { child, known: new Set() }; let said = '';
+  child.stderr.on('data', d => { said = (said + d).slice(-400); });
+  frames.receive(child.stdout, (m, parts) => { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); clearTimeout(w.t); m.error ? w.no(Object.assign(new Error(m.error), { gpu: m.gpu })) : w.ok({ on: m.ok, ms: m.ms, parts }); });
+  const gone = why => { if (ai === me) ai = null; for (const [id, w] of waiting) if (w.me === me) { waiting.delete(id); clearTimeout(w.t); w.no(Object.assign(new Error(w.slow ? 'It took too long.' : `The separator stopped (${why?.message || why}). ${said.trim()}`.trim()), { died: true })); } };
+  child.on('error', gone); child.on('exit', (code, sig) => gone(code ?? sig)); child.stdin.on('error', () => {});
+  me.ask = (msg, ms, arrays) => new Promise((ok, no) => { const id = ++aiId, w = { ok, no, me, t: setTimeout(() => { w.slow = true; child.kill(); }, ms) }; waiting.set(id, w); frames.send(child.stdin, { id, ...msg }, arrays); }); return me;
 }
+const endAi = () => { const a = ai; ai = null; a?.child.kill(); };
 on('partsReady', () => existsSync(base()) ? { best: havePack(), size: PACK.reduce((a, p) => a + p[3], 0), getting: !!getting } : null);
 // One piece of sound through one model. Without sound it only gets the model ready.
+//
+// Graphics cards fail in many ways: the driver restarts, or a game has taken all the memory. A model that fails there gets one more try in a
+// fresh program with all of the card's memory free again, and after that it runs on the processor. Other models may still use the card.
 let aiQueue = Promise.resolve(), aiRest; on('partsRun', (model, l, r) => { const job = aiQueue.then(async () => {
-  clearTimeout(aiRest); const file = modelFile(model); try { for (;;) { ai ||= startAi(); const a = ai, q = { model, file, gpu: useGpu }; try { if (!a.known.has(model)) { await a.ask(q, 180000); a.known.add(model); } return l ? await a.ask(q, useGpu ? 90000 : 400000, [l, r]) : null; } catch (e) { if (e.died && useGpu) { useGpu = false; continue; } throw e; } } }
-  finally { aiRest = setTimeout(() => { const a = ai; ai = null; a?.child.kill(); }, 60000); }      // frees the memory once no song needs it
+  clearTimeout(aiRest); const file = modelFile(model); let again = 0; try { for (;;) {
+    const gpu = GPU && (gpuTrouble.get(model) || 0) < 2, a = ai ||= startAi(), q = { model, file, gpu };
+    try { if (!a.known.has(model)) { await a.ask(q, 180000); a.known.add(model); } return l ? await a.ask(q, gpu ? 90000 : 400000, [l, r]) : null; }
+    catch (e) { note(`${model} on the ${gpu ? 'graphics card' : 'processor'}: ${e.message}`); endAi(); if (gpu) { gpuTrouble.set(model, e.gpu ? (gpuTrouble.get(model) || 0) + 1 : 2); continue; } if (!again++) continue; throw e; }
+  } } finally { clearTimeout(aiRest); aiRest = setTimeout(endAi, 60000); }      // frees the memory once no song needs it
 }); aiQueue = job.catch(() => {}); return job; });
 app.on('will-quit', () => ai?.child.kill());
 

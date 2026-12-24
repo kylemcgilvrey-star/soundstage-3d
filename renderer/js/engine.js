@@ -1,7 +1,7 @@
 // Builds the sound graph. The same Room class drives live playback and song export, so the file matches what you hear.
 import { trace, drawIR, directIR, tailIR, bearing, face, RATE, REF, LAW } from './brir.js';
-import { apart } from './head.js'; import { responseOf, spillOf, powerOf, punchOf } from './speakers.js';
-import { partsOf, missingParts } from './feeds.js'; import { rangesOf, toneFor, lessBass, toneFilter } from './tone.js';
+import { apart } from './head.js'; import { responseOf, spillOf, powerOf, punchOf, stockSubs } from './speakers.js';
+import { partsOf, missingParts } from './feeds.js'; import { changedSub } from './sub.js'; import { rangesOf, toneFor, lessBass, toneFilter } from './tone.js';
 export const dB = v => 10 ** (v / 20);
 export const HEADROOM = .56;
 export const BANDS = [[90, 'lowshelf'], [350, 'peaking'], [1200, 'peaking'], [3800, 'peaking'], [9000, 'highshelf']];
@@ -43,7 +43,7 @@ const FOLD = [[1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], [1, 0, 0, 1, .70
 // nothing of their own. They still sit where you put them. A subwoofer that only repeats the others' bass is left out, because they now play it in full.
 const plain = state => {
   const { speakers } = state, low = state.channels ? 3 : 1, bassy = speakers.some(s => s.type !== 'sub' && !s.mute && partsOf(s)[low] > .3);
-  return { ...state, plain: true, speakers: bassy ? speakers.map(s => s.type === 'sub' && !s.solo ? { ...s, mute: true } : s) : speakers };
+  return { ...state, plain: true, speakers: bassy ? speakers.map(s => s.type === 'sub' && !s.solo && !changedSub(s) ? { ...s, mute: true } : s) : speakers };
 };
 // Games mix for speakers at set angles, all equally far away. This gives the spot for each channel's speaker, turned with your seat, as far
 // out as the room allows. Used by a button: speakers always play from where they stand in the picture, with or without a room.
@@ -228,7 +228,7 @@ const loudness = async (buf, real) => {      // roughly how loud it sounds, igno
 // It never adds bass, and what you do with the volumes, the equalisers and the tone settings stays audible.
 export async function matchTone(song, state, ears) {
   if (!state.speakers.length || missingParts(state).length) return null; const whole = state.raw || state.trueTone, length = Math.min(5, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0)), flat = { vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0, bass: 0, clarity: 0, highs: 0 };
-  const even = { ...state, speakers: state.speakers.map(s => ({ ...s, solo: false, mute: false, vol: 0, autoAim: true, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }, st = { ...(whole ? plain(even) : even), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
+  const even = { ...state, speakers: stockSubs(state.speakers).map(s => ({ ...s, solo: false, mute: false, vol: 0, autoAim: true, eq: [0, 0, 0, 0, 0], motion: { kind: 'still' } })) }, st = { ...(whole ? plain(even) : even), autoGain: 1, autoTone: null, phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, ...flat } };
   const go = async compare => { const b = await render(song, st, ears, null, { from, length, compare }); return rangesOf([b.getChannelData(0), b.getChannelData(1)]); }, [got, want] = await Promise.all([go(false), song.dryRanges || go(true)]); song.dryRanges = want; return whole ? toneFor(got, want, state.raw ? 1 : .65) : lessBass(got, want);
 }
 // How much louder or quieter the setup should be than the original song: speakers further away than usual for the room are quieter,
@@ -243,7 +243,7 @@ export async function matchLoudness(song, state, ears, headphones, real = 0) {
   const length = Math.min(4, song.duration), from = Math.max(0, Math.min(song.duration - length, song.loudest || 0));
   // Headphone settings and song polish are left out: only the room itself should be levelled.
   // They are measured facing you, so that turning one away stays audible.
-  const st = { ...state, autoGain: 1, speakers: state.speakers.map(s => ({ ...s, solo: false, autoAim: true })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0 } };
+  const st = { ...state, autoGain: 1, speakers: stockSubs(state.speakers).map(s => ({ ...s, solo: false, autoAim: true })), phones: { ...state.phones, fix: false, bass: 0, treble: 0 }, song: { ...state.song, vocals: 0, instruments: 0, drums: 0, ambience: 0, bassline: 0 } };
   const go = compare => render(song, st, ears, headphones, { from, length, compare, real }).then(b => loudness(b, real));
   const [wet, dry] = await Promise.all([go(false), song['dryLoud' + real] || go(true)]); song['dryLoud' + real] = dry;
   return wet < 1e-6 ? 1 : Math.min(6, Math.max(.05, dry / wet)) * nearness(state);

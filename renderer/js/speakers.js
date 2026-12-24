@@ -1,3 +1,4 @@
+import { subDesign, subStock, subSize, changedSub } from './sub.js';
 // The speakers and their cabinets. Numbers follow published measurements; README lists which.
 // hp and lp: where the bass and treble are 3 dB down, in Hz, straight ahead without a room. box: the usual cabinet.
 // width: how wide the treble spreads (6 dB down at the edges, side to side), tall: the same up and down, as a share of width.
@@ -13,11 +14,11 @@ export const TYPES = {
   sat: { power: -11, name: 'Small satellite', box: 'sealed', hp: 150, lp: 18000, width: 120, tall: 1, mid: [180, 180], shape: [['peaking', 5500, 2, 1]], size: [.12, .18, .13], note: '3-inch driver. Needs a subwoofer: there is little below 150 Hz.' },
   centre: { power: -2.5, name: 'Centre bar', box: 'ported', hp: 60, lp: 20000, width: 100, tall: .9, mid: [65, 130], shape: [], size: [.56, .18, .26], note: 'Two woofers side by side. Voices are clearest close to the middle and dull off to the sides.' },
   ceiling: { power: -6, name: 'Ceiling speaker', box: 'ported', hp: 90, lp: 17500, width: 110, tall: 1, mid: [130, 130], shape: [], size: [.3, .08, .3], note: 'A 6-inch woofer in a small can. Little below 90 Hz.' },
-  sub: { power: 0, name: 'Subwoofer', box: 'ported', hp: 22, lp: 100, width: 360, tall: 1, mid: [360, 360], shape: [], size: [.44, .46, .44], note: '12-inch woofer. Deep bass only, equally loud all round.' },
+  sub: { power: 0, name: 'Subwoofer', box: 'ported', hp: 22, lp: 100, width: 360, tall: 1, mid: [360, 360], shape: [], size: [.44, .46, .44], note: 'Deep bass only, equally loud all round.' },
   horn: { power: 3, name: 'Stage horn', box: 'ported', hp: 56, lp: 18000, width: 90, tall: .55, mid: [105, 90], shape: [['peaking', 2600, 1.5, .8]], size: [.48, .8, .46], note: '15-inch woofer and a horn. Aims its sound at the crowd, with less spill and less echo.' },
   radio: { power: -14, name: 'Old radio', box: 'open', hp: 130, lp: 5500, width: 150, tall: 1, mid: [170, 170], shape: [['peaking', 190, 2, 1.2], ['peaking', 1800, 4, .8]], size: [.42, .28, .2], note: 'One paper cone in a wooden case with an open back.' },
 };
-export const powerOf = s => (TYPES[s.type] || TYPES.monitor).power;
+export const powerOf = s => s.type === 'sub' ? subDesign(s).loud : (TYPES[s.type] || TYPES.monitor).power;
 // How loud it plays among the others. fit: what evened out a ready-made setup's own mix of big and small speakers, as a receiver does.
 export const punchOf = s => powerOf(s) + (s.fit || 0);
 const BUTTER = [-5.33, 2.32];      // Q in dB: together a flat start and then 24 dB per octave
@@ -33,12 +34,16 @@ export const BOXES = {
 };
 export const boxesFor = type => ({ sub: ['ported', 'sealed', 'radiator', 'bandpass', 'line'], tower: ['ported', 'sealed', 'radiator', 'line', 'open'], sat: ['sealed', 'ported', 'radiator'], ceiling: ['ported', 'sealed', 'open'], horn: ['ported', 'sealed'], radio: ['open', 'sealed', 'ported'] })[type] || ['ported', 'sealed', 'radiator', 'line', 'open'];
 // The factory settings of a speaker, with its usual cabinet or another.
-export function stock(type, box) { const t = TYPES[type]; box = boxesFor(type).includes(box) ? box : t.box; return { box, hp: Math.max(21, Math.round(t.hp * BOXES[box].deep / BOXES[t.box].deep)), lp: t.lp, width: t.width }; }
+export function stock(type, box) { const t = TYPES[type]; box = boxesFor(type).includes(box) ? box : t.box; return { box, hp: Math.max(21, Math.round(t.hp * BOXES[box].deep / BOXES[t.box].deep)), lp: t.lp, width: t.width, ...(type === 'sub' ? subStock(box) : {}) }; }
+// Subwoofers as they come from the factory. The app evens out the bass with these, so that what you build yourself stays audible.
+export const stockSubs = list => list.map(s => s.type === 'sub' ? { ...s, ...stock('sub') } : s);
+export const sizeOf = s => s.type === 'sub' ? subSize(s).size : TYPES[s.type].size;
 
 // Everything that shapes a speaker's tone straight ahead, as eight filters: [type, Hz, Q, dB]. Q for the first four is in dB.
 // plain: a perfect speaker instead, which adds nothing. A subwoofer still only plays its own range.
 export function responseOf(s, plain = false) {
   const t = TYPES[s.type] || TYPES.monitor, b = BOXES[s.box] || BOXES[t.box], off = ['peaking', 1000, 1, 0], out = [];
+  if (s.type === 'sub' && (!plain || changedSub(s))) { const d = subDesign(s); return [...d.main.map(m => m || off), ...[0, 1].map(i => ['lowpass', s.lp, BUTTER[i], 0]), ...Array.from({ length: 4 }, (_, i) => d.shape[i] ? [d.shape[i][0], d.shape[i][1], d.shape[i][2], d.shape[i][3]] : off)]; }
   if (plain) return Array.from({ length: 8 }, (_, i) => s.type === 'sub' && (i === 2 || i === 3) ? ['lowpass', s.lp, BUTTER[i - 2], 0] : off);
   for (const i of [0, 1]) { const h = b.hp[i]; out.push(s.hp <= 20 || !h ? ['highpass', 5, BUTTER[i], 0] : ['highpass', Math.max(5, s.hp * h[0]), h[1], 0]); }
   for (const i of [0, 1]) out.push(['lowpass', s.lp >= 20000 ? 23900 : s.lp, BUTTER[i], 0]);

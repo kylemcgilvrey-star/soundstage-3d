@@ -5,7 +5,9 @@
 //   vocals          a larger model that only finds voices, and does that much better
 const os = require('node:os'), ort = require('onnxruntime-node'), frames = require('./frames.cjs'), pic = require('./roformer.cjs');
 const SIZE = 343980, models = new Map(), PART = { drums: 0, bass: 1 };
-const create = (file, on) => ort.InferenceSession.create(file, on === 'dml' ? { executionProviders: ['dml', 'cpu'], enableMemPattern: false, executionMode: 'sequential' } : { executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false, intraOpNumThreads: Math.max(2, Math.min(12, Math.ceil(os.cpus().length * .6))) });
+// BREAK is only for tests: a pretend graphics card that stops, takes the program down or is very fast.
+const BREAK = process.env.STAGE_TEST && process.env.BREAK, broken = async (file, runs = 0) => { if (BREAK === 'fast') return { release() {}, run: async ({ mix }) => { const o = new Float32Array(SIZE * 8); o.set(mix.data, SIZE * 4); return { stems: { data: o } }; } }; const s = await create(file, 'cpu'); return { inputNames: s.inputNames, outputNames: s.outputNames, release: () => s.release(), run: x => { if (BREAK === 'exit') process.exit(1); if (runs++ > 1 || BREAK === 'run') throw new Error('887A0005 the graphics card stopped (test)'); return s.run(x); } }; };
+const create = (file, on) => BREAK && on === 'dml' ? broken(file) : ort.InferenceSession.create(file, on === 'dml' ? { executionProviders: ['dml', 'cpu'], enableMemPattern: false, executionMode: 'sequential' } : { executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false, intraOpNumThreads: Math.max(2, Math.min(12, Math.ceil(os.cpus().length * .6))) });
 // Without its memory pool the runtime is just as fast on the processor, and needs a few GB instead of 13.
 async function open(m, on) { const s = await create(m.file, on); await m.session?.release?.(); m.session = s; m.on = on; }
 async function ready(name, file, gpu) {
@@ -29,10 +31,10 @@ async function answer(q, l, r) {
   try {
     if (q.close) { for (const n of q.close) { const m = models.get(n); models.delete(n); await m?.session.release?.(); } return send({ id: q.id }); }
     const m = await ready(q.model, q.file, q.gpu); if (!l) return send({ id: q.id, ok: m.on });
-    let t = performance.now(), o = await run(m, l, r); t = performance.now() - t; m.runs++;
+    let t = performance.now(), o; try { o = await run(m, l, r); } catch (e) { e.gpu = m.on === 'dml'; throw e; } t = performance.now() - t; m.runs++;
     if (m.on === 'dml' && !sane(m, o, l, r)) { await open(m, 'cpu'); o = await run(m, l, r); }
     // A weak graphics chip can be slower than the processor. The first run includes warming up, so unless it was hopeless the second decides.
     else if (m.on === 'dml' && (m.runs === 2 && t > 4000 || m.runs === 1 && t > 20000)) { await open(m, 'cpu'); const c = performance.now(); o = await run(m, l, r); if (performance.now() - c > t) await open(m, 'dml'); }
     send({ id: q.id, ok: m.on, ms: Math.round(t) }, o);
-  } catch (e) { send({ id: q.id, error: e.message || String(e) }); }
+  } catch (e) { send({ id: q.id, error: e.message || String(e), gpu: !!e.gpu }); }
 }

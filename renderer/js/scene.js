@@ -1,5 +1,6 @@
 // The 3D room: speakers you can grab, a listener, and a camera.
 import * as T from '../vendor/three.module.js';
+import { sizeOf } from './speakers.js'; import { subSize } from './sub.js';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
 import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
@@ -14,7 +15,7 @@ const fitTo = (geo, m) => { if (!m.map || geo.userData.laid) return geo; geo.com
 const box2 = (w, h, q) => { const s = new T.Shape(), x = w / 2, y = h / 2; s.moveTo(-x + q, -y); s.lineTo(x - q, -y); s.absarc(x - q, -y + q, q, -Math.PI / 2, 0); s.lineTo(x, y - q); s.absarc(x - q, y - q, q, 0, Math.PI / 2); s.lineTo(-x + q, y); s.absarc(-x + q, y - q, q, Math.PI / 2, Math.PI); s.lineTo(-x, -y + q); s.absarc(-x + q, -y + q, q, Math.PI, Math.PI * 1.5); return s; };
 
 function buildSpeaker(s) {
-  const g = new T.Group(), [w, h, d] = TYPES[s.type].size, body = new T.Group(), cones = [], drop = s.type === 'tower' ? -.38 : s.type === 'horn' ? -.2 : 0; g.add(body);
+  const g = new T.Group(), [w, h, d] = sizeOf(s), body = new T.Group(), cones = [], drop = s.type === 'tower' ? -.38 : s.type === 'horn' ? -.2 : 0; g.add(body);
   const veneer = { book: '#a8683f', tower: '#7d4a33', radio: '#b57a48', centre: '#7d4a33' }[s.type], wood = veneer ? skin('veneer', veneer) : skin('paint', '#26252a'), rim = mat(s.color, .3, .35), black = skin('paint', '#1c1b1f'), rubber = mat('#0f0f11', .62), steel = mat('#3a3a40', .32, .85), cone = skin('paint', '#4b4a50'), cap = new T.MeshPhysicalMaterial({ color: s.color, roughness: .38, clearcoat: .6, clearcoatRoughness: .25 }), silver = mat('#c9ccd2', .22, .9);
   const mesh = (geo, m, x = 0, y = 0, z = 0) => { const o = new T.Mesh(fitTo(geo, m), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; body.add(o); return o; };
   // Drivers sit in real holes in the front: a metal ring with screws, a rubber edge, a curved cone and a cap in your colour.
@@ -37,13 +38,13 @@ function buildSpeaker(s) {
     
     if (s.type === 'tower') { driver(.095, 0, .02); driver(.095, 0, -.21); driver(.075, 0, .24); driver(.03, 0, .39); mesh(new RoundedBoxGeometry(w * 1.25, .03, d * 1.15, 3, .01), black, 0, -h / 2 - .012, 0); }
     else if (s.type === 'centre') { driver(.065, -.17, 0); driver(.065, .17, 0); driver(.03, 0, .02); }
-    else if (s.type === 'sub') { if (s.box !== 'bandpass') driver(.175, 0, 0); } else if (s.type === 'nearfield') { cone.color.set('#f3efe8'); driver(.085, -.08, 0); driver(.026, .1, .035); } else if (s.type === 'sat') driver(.045, 0, -.01);
+    else if (s.type === 'sub') { if (s.box !== 'bandpass') { const { at, radius } = subSize(s); for (const [x, y] of at) driver(radius, x, y); } } else if (s.type === 'nearfield') { cone.color.set('#f3efe8'); driver(.085, -.08, 0); driver(.026, .1, .035); } else if (s.type === 'sat') driver(.045, 0, -.01);
     else if (s.type === 'radio') { driver(.1, -.08, 0); mesh(new T.CylinderGeometry(.026, .026, .03, 24), cap, .12, -.05, d / 2 + .01).rotation.x = Math.PI / 2; mesh(new T.BoxGeometry(.1, .05, .006), mat('#ffe2a8', .4, 0, { emissive: '#c98a30', emissiveIntensity: .8 }), .12, .05, d / 2 + .005); }
     else { driver(w * .36, 0, -h * .16); driver(w * .13, 0, h * .29); }
     if (s.box === 'open' && s.type !== 'radio') { const z = d / 2; body.children.forEach(o => { o.userData.keep = o.position.z; }); cabinet(w, h, .07); for (const o of body.children) if (o.userData.keep === undefined) o.position.z += z - .035; } else cabinet(w, h, d);
     // What gives the cabinet away: a port, a tunnel's mouth, or a cone without a motor on each side.
     const hole = (x, y, q) => { mesh(new T.TorusGeometry(q, q * .16, 12, 36), black, x, y, d / 2 + .005); mesh(new T.CircleGeometry(q, 32), new T.MeshBasicMaterial({ color: '#050304' }), x, y, d / 2 + .0055).castShadow = false; }, slot = (sw, sh, y) => { mesh(new RoundedBoxGeometry(sw + .012, sh + .012, .006, 3, .003), rim, 0, y, d / 2 + .003); mesh(new T.BoxGeometry(sw, sh, .002), new T.MeshBasicMaterial({ color: '#050304' }), 0, y, d / 2 + .0072); };
-    if (s.type === 'sub' && s.box === 'bandpass') { hole(-.09, .06, .06); hole(.09, .06, .06); hole(0, -.09, .06); } else if (s.type === 'sub' && s.box === 'ported') { hole(-.17, -.18, .028); hole(.17, -.18, .028); }
+    if (s.type === 'sub' && s.box === 'bandpass') { const q = Math.min(w, h) * .13; hole(-w * .2, h * .13, q); hole(w * .2, h * .13, q); hole(0, -h * .2, q); } else if (s.type === 'sub' && s.box === 'ported') { const y = -h / 2 + .045; hole(-w * .3, y, .03); hole(w * .3, y, .03); if (w > .7) hole(0, y, .03); }
     else if (s.box === 'ported' && s.type === 'tower') hole(0, -.42, .05); else if (s.box === 'ported') slot(w * .45, Math.min(.016, h * .06), -h * .435); else if (s.box === 'line') slot(w * .72, Math.min(.05, h * .09), -h * .42);
     else if (s.box === 'radiator') for (const k of [-1, 1]) { const q = Math.min(h, d) * .36, y = s.type === 'tower' ? -.25 : 0, ring = mesh(new T.TorusGeometry(q, q * .08, 12, 40), rim, k * w / 2, y, 0), disc = mesh(new T.CylinderGeometry(q * .6, q * .95, .012, 40), cone, k * (w / 2 + .004), y, 0); ring.rotation.y = Math.PI / 2; disc.rotation.z = -k * Math.PI / 2; }
   }
@@ -122,7 +123,7 @@ export class Stage {
   update(state, selected) {
     this.state = state; this.sel = selected; const { items = [], modes, mine, echo, ...shell } = state.room, rk = JSON.stringify(shell); this.furnish(items); if (rk !== this.rk) { const first = !this.rk, size = [state.room.w, state.room.d, state.room.h].join(); this.rk = rk; this.buildRoom(state.room); if (!first && size !== this.size && !this.seat) this.view('corner'); this.size = size; }
     const ids = new Set(state.speakers.map(s => s.id)); for (const [id, i] of this.items) if (!ids.has(id)) this.remove(id, i);
-    for (const s of state.speakers) { const look = s.type + s.box + s.color; let i = this.items.get(s.id); if (i && i.look !== look) { this.remove(s.id, i); i = null; } if (!i) { i = buildSpeaker(s); i.look = look; i.g.userData.pick = s.id; this.s.add(i.g, i.pole, i.foot); i.label = document.createElement('button'); i.label.onclick = () => this.on.select(s.id); this.labels.append(i.label); this.items.set(s.id, i); } i.s = s; i.label.style.setProperty('--c', s.color); }
+    for (const s of state.speakers) { const look = s.type + s.box + s.color + (s.type === 'sub' ? s.driver + 'x' + s.count : ''); let i = this.items.get(s.id); if (i && i.look !== look) { this.remove(s.id, i); i = null; } if (!i) { i = buildSpeaker(s); i.look = look; i.g.userData.pick = s.id; this.s.add(i.g, i.pole, i.foot); i.label = document.createElement('button'); i.label.onclick = () => this.on.select(s.id); this.labels.append(i.label); this.items.set(s.id, i); } i.s = s; i.label.style.setProperty('--c', s.color); }
     this.place(); this.touch();
   }
   furnish(items) {
@@ -182,7 +183,7 @@ export class Stage {
     for (const [id, t] of this.things || []) { const it = t.it; q.set(it.x, it.y + it.h + (id === this.sel ? .34 : .1), it.z).project(this.cam); const show = t.g.visible && q.z < 1 && (id === this.sel || id === this.hover) && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05; t.label.hidden = !show; if (show) { t.label.style.transform = `translate(-50%,-100%) translate(${((q.x + 1) / 2 * w).toFixed(1)}px,${((1 - q.y) / 2 * h).toFixed(1)}px)`; t.label.style.zIndex = 998; const txt = id === this.sel ? `${it.name} · ${this.size1(it.w)} × ${this.size1(it.d)}` : it.name; if (t.txt !== txt) t.label.textContent = t.txt = txt; const c = id === this.sel ? 'on' : ''; if (t.label.className !== c) t.label.className = c; } }
     for (const [id, i] of this.items) {
       const l = this.on.level?.(id) || 0, x = Math.min(1, l * 3.2); i.env = Math.max(x, i.env - dt * 2.2); if (i.env > .01) this.touch(120); for (const c of i.cones) c.k.position.z = c.z + i.env * c.r * .16;
-      i.halos.forEach((o, k) => { i.wave[k] = (i.wave[k] + dt * 1.1) % 1; const u = i.wave[k]; o.position.z = TYPES[i.s.type].size[2] / 2 + .02 + u * .7; o.scale.setScalar(i.r * (.5 + u * .8)); o.material.opacity = i.env * .5 * (1 - u) * (i.s.mute ? 0 : 1); o.visible = o.material.opacity > .01; });
+      i.halos.forEach((o, k) => { i.wave[k] = (i.wave[k] + dt * 1.1) % 1; const u = i.wave[k]; o.position.z = sizeOf(i.s)[2] / 2 + .02 + u * .7; o.scale.setScalar(i.r * (.5 + u * .8)); o.material.opacity = i.env * .5 * (1 - u) * (i.s.mute ? 0 : 1); o.visible = o.material.opacity > .01; });
       q.set(i.p.x, i.p.y + i.top + (id === this.sel ? .52 : .12), i.p.z).project(this.cam); const show = q.z < 1 && (this.showNames || id === this.sel || id === this.hover) && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 && !(tip && id !== this.sel && Math.abs(q.x - tip.x) * w / 2 < 55 && (q.y - tip.y) * h / 2 < 16 && (q.y - tip.y) * h / 2 > -44); i.label.hidden = !show; if (show) { i.label.style.transform = `translate(-50%,-100%) translate(${((q.x + 1) / 2 * w).toFixed(1)}px,${((1 - q.y) / 2 * h).toFixed(1)}px)`; i.label.style.zIndex = id === this.sel ? 999 : Math.round((1 - q.z) * 5000); const b = bearing(i.p, { ...this.state.listener, yaw: 0 }), a = Math.round(-b.az), txt = id === this.sel ? `${i.s.name} · ${this.size1(b.r)} · ${Math.abs(a) < 3 ? 'ahead' : Math.abs(a) > 177 ? 'behind' : Math.abs(a) + '° ' + (a < 0 ? 'left' : 'right')}` : i.s.name; if (i.txt !== txt) i.label.textContent = i.txt = txt; const cl = (id === this.sel ? 'on ' : '') + (i.s.mute ? 'off' : ''); if (i.label.className !== cl) i.label.className = cl; }
     } if (this.fine) this.picture.draw(this.s, this.cam); else { this.r.setRenderTarget(null); this.r.render(this.s, this.cam); }
   }

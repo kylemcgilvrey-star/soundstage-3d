@@ -2,7 +2,7 @@
 
 A Windows app that plays your music through a speaker room you build yourself, heard on headphones.
 
-**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.11.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+**Install:** open the newest successful run under [Actions](../../actions/workflows/windows.yml), scroll to Artifacts, download `Soundstage-3D-Setup-1.12.0.exe` and run it. Builds are kept for 90 days. The app is unsigned, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 ## Build it
 
@@ -16,7 +16,7 @@ Every push to `main` also builds the installer on Windows, installs it and opens
 
 ## How a song is prepared
 
-It opens at once with a quick split, then AI models separate vocals, bass, drums and the rest in the background and take over without a gap. They run on the graphics card if that is faster, otherwise on the processor. Results are kept in the app's data folder, up to 6 GB.
+It opens at once with a quick split, then AI models separate vocals, bass, drums and the rest in the background and take over without a gap. They run on the graphics card if that is faster, otherwise on the processor. Results are kept in the app's data folder, up to 6 GB. If the graphics card fails while it works, that model is tried once more in a fresh program and then runs on the processor. What went wrong is written to `separator.log` in the same folder.
 
 - **Standard** is one model (HTDemucs), which comes with the app.
 - **Best** finds the voices with a larger model (Mel-Band RoFormer), then the drums and bass with two specialists (HTDemucs FT) in what is left. The app downloads these three once, when asked (0.8 GB, exact versions and checksums in `main.cjs`).
@@ -68,3 +68,7 @@ VB-CABLE is made by VB-Audio (vb-cable.com) and is donationware. It is included 
 ## Credits
 
 Song separation: HTDemucs by Meta (MIT), converted by StemSplitio, and Mel-Band RoFormer vocals by Kimberley Jensen (MIT), converted by audiojs, run with ONNX Runtime (MIT) and DirectML. Ear measurements: TH Köln (Neumann KU 100, CC BY-SA 3.0), MIT Media Lab (KEMAR), IRCAM (LISTEN). They were equalised and resampled for this app. Headphone corrections: AutoEq (MIT). Face finder: MediaPipe by Google (Apache 2.0). Also three.js, music-metadata, Electron and FFmpeg (GPLv3). Licences are in `licenses/`.
+
+## Subwoofers
+
+`sub.js` works out a subwoofer from its driver (8 to 21 inch, one to four of them), its cabinet and its tuning with the Thiele-Small equations, and turns the result into two exact filter stages, so a badly tuned port booms and a small sealed box thumps like the real thing. The app's own bass levelling is measured with a standard subwoofer, so it never undoes your design. Driver data are typical values for each size, not one product. `test/speakers.test.mjs` and `test/app-sub.mjs` check it.
