@@ -13,12 +13,14 @@ export class LiveStudio {
     const { O, A } = await partsLeft(L.map((x, i) => x - V[i] - E[i] - B[i] - DL[i]), R.map((x, i) => x - V[i] + E[i] - B[i] - DR[i]), a, b), pick = x => x.slice(a, b);
     return [pick(V), pick(B), pick(DL), pick(DR), ...O, A[0].map((x, i) => x + E[a + i]), A[1].map((x, i) => x - E[a + i])];
   }
+  // took: seconds the models need for one piece. A game or a browser can slow them down, so there is room to spare.
+  static plan(best, took) { const hop = Math.ceil(Math.max(.5, took * 1.3) * 100) / 100; return { best, took, hop: Math.round(hop * RATE), delay: Math.round((hop + took * 1.3 + AFTER + FADE / RATE + .15) * RATE) }; }
   // Finds out how fast this PC is, and from that the best models it can keep up with and the shortest safe delay. Returns null if it is too slow.
   async tune(canBest, most = 2) {
     const noise = () => Float32Array.from({ length: WINDOW }, () => (Math.random() - .5) * .1), L = noise(), R = noise();
     for (const best of canBest ? [true, false] : [false]) {
       this.best = best; let took = 0; for (let k = 0; k < 4; k++) { const t = performance.now(); await this.layers(L, R, WINDOW - 60000, WINDOW - 24000); const s = (performance.now() - t) / 1000; if (k > 1) took = Math.max(took, s); else if (k === 1 && s > most * 2) { took = s; break; } }
-      if (took > most) continue; const hop = Math.ceil(Math.max(.5, took * 1.3) * 100) / 100; return this.plan = { best, took, hop: Math.round(hop * RATE), delay: Math.round((hop + took * 1.3 + AFTER + FADE / RATE + .1) * RATE) };
+      if (took <= most) return this.plan = LiveStudio.plan(best, took);
     } return null;
   }
   // The newest sound from the worklet. If the models are still busy, they take a bigger bite next time.
@@ -26,7 +28,7 @@ export class LiveStudio {
   async work() {
     while (!this.stopped && this.did !== this.end) {
       const end = this.did = this.end, b = WINDOW - Math.round(AFTER * RATE), to = end - WINDOW + b, from = Math.max(0, this.done ? this.done - FADE : 0, to - 6 * RATE), a = from - end + WINDOW; if (to - from < 2 * FADE) return;
-      const x = await this.layers(this.L.slice(), this.R.slice(), a, b); if (this.stopped) return; this.done = to; this.give(from, x, FADE);
+      const t = performance.now(), x = await this.layers(this.L.slice(), this.R.slice(), a, b); this.took = Math.max((performance.now() - t) / 1000, (this.took || 0) * .9); if (this.stopped) return; this.done = to; this.give(from, x, FADE);
     }
   }
 }

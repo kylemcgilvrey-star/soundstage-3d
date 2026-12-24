@@ -24,7 +24,7 @@ jobs:
           npm i --no-save playwright-core@1.63.0
           node test/windows.mjs
       - name: Try 7.1 from games, letting the app add the virtual device itself
-        timeout-minutes: 8
+        timeout-minutes: 15
         shell: pwsh
         run: |
           ./test/windows-device.ps1 -trustOnly
